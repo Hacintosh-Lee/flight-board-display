@@ -279,6 +279,12 @@ static void text(int size, int x, int y, const char *s, int n, uint16_t fg, int 
     uint8_t c = (uint8_t)s[i];
     if (c >= 0x81 && i + 1 < n) {
       const uint8_t *g = hanzi(size, (uint16_t)((c << 8) | (uint8_t)s[i + 1]));
+#ifdef FB_WANT_HZ32
+      if (g && big) {  // 登机口版带了 32 号汉字字模: 大字目的地不用像素放大
+        g = FB_HZ32 + (size_t)(g - FB_HZ16) / 128 * 512;
+        glyph(x, y, g, 32, 32, lut, 1, 1);
+      } else
+#endif
       if (g) glyph(x, y, g, size, size, lut, sx, sy);
       else fillRect(x + 2, y + 2, size * sx - 4, size * sy - 4, fg);  // 字库里没有的字画个方块
       x += size * sx;
@@ -305,15 +311,20 @@ static int findLogo(const char *code) {
   return -1;
 }
 
-// 白底小牌。第一行和最后一行两端各少画 1 像素, 四角就是圆的。
-static void logo(int x, int y, int idx) {
+// 白底小牌。第一行和最后一行两端各少画 1 像素(放大时少画 k 像素), 四角就是圆的。k = 放大倍数(1 或 2)
+static void logo(int x, int y, int idx, int k = 1) {
   if (idx < 0 || idx >= FB_LOGO_N) return;
+  if (k < 1 || k > 4) k = 1;
   const uint16_t *px = FB_LOGO_PX + (size_t)idx * FB_LOGO_W * FB_LOGO_H;
   for (int r = 0; r < FB_LOGO_H; r++) {
     int inset = (r == 0 || r == FB_LOGO_H - 1) ? 1 : 0, n = FB_LOGO_W - 2 * inset;
-    for (int c = 0; c < n; c++) buf[c] = be(pgm_read_word(px + r * FB_LOGO_W + inset + c));
-    window(x + inset, y + r, n, 1);
-    SPI.writeBytes((const uint8_t *)buf, n * 2);
+    int m = 0;
+    for (int c = 0; c < n; c++) {
+      uint16_t v = be(pgm_read_word(px + r * FB_LOGO_W + inset + c));
+      for (int j = 0; j < k; j++) buf[m++] = v;
+    }
+    window(x + inset * k, y + r * k, m, k);
+    for (int j = 0; j < k; j++) SPI.writeBytes((const uint8_t *)buf, m * 2);
   }
 }
 
@@ -372,7 +383,7 @@ static void run(const char *p) {
     else if (!strcmp(name, "DS12") && str) text(12, a[0], a[1], str, strLen, COL(3), 1, 1);
     else if (!strcmp(name, "DS16") && str) text(16, a[0], a[1], str, strLen, COL(3), 1, 1);
     else if (!strcmp(name, "DSD") && str) text(a[0] == 12 ? 12 : 16, a[1], a[2], str, strLen, COL(6), a[4], a[5]);
-    else if (!strcmp(name, "LOGO")) logo(a[0], a[1], a[2]);
+    else if (!strcmp(name, "LOGO")) logo(a[0], a[1], a[2], na > 3 ? (int)a[3] : 1);  // 第 4 个参数: 放大倍数
     else if (!strcmp(name, "LANG")) thaiMode = a[0] == 2;   // TFT 版自己加的命令: 0 中 1 英 2 泰  // TFT 版自己加的命令, 串口屏没有
     // 其余(TPN 等串口屏专用命令)忽略
 #undef COL

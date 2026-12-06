@@ -43,6 +43,7 @@ MAC = "mac" in sys.argv[1:]
 FONTS = {
     "hz12":   (("NotoSansSC[wght].ttf", {"Weight": 400}), ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0)),
     "hz16":   (("NotoSansSC[wght].ttf", {"Weight": 600}), ("/System/Library/Fonts/Hiragino Sans GB.ttc", 2)),
+    "hz32":   (("NotoSansSC[wght].ttf", {"Weight": 700}), ("/System/Library/Fonts/Hiragino Sans GB.ttc", 2)),
     "mono":   (("NotoSansMono[wdth,wght].ttf", {"Weight": 500, "Width": 100}), ("/System/Library/Fonts/Menlo.ttc", 0)),
     "mono32": (("NotoSansMono[wdth,wght].ttf", {"Weight": 700, "Width": 100}), ("/System/Library/Fonts/Menlo.ttc", 1)),
     "latin":  (("BarlowCondensed-SemiBold.ttf", {}), ("/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf", 0)),
@@ -52,11 +53,11 @@ FONTS = {
 # 开源字体和 macOS 字体的字面大小不一样, 按用途各给一个像素大小和基线(都是看效果图调出来的)
 # 键: (用途, 字号) -> (像素大小, 基线)
 METRICS = {
-    False: {("hz", 12): (12, 10.6), ("hz", 16): (15, 13.8),
+    False: {("hz", 12): (12, 10.6), ("hz", 16): (15, 13.8), ("hz", 32): (30, 27.4),
             ("asc", 12): (10, 9.6), ("asc", 16): (13, 12.6), ("asc", 32): (26, 25.4),
             ("lat", 16): (17, 13.0), ("lat", 12): (14, 10.2),
             ("th", 16): (13, 15.0), ("th", 12): (10, 12.0)},
-    True: {("hz", 12): (12, 10.4), ("hz", 16): (15, 13.6),
+    True: {("hz", 12): (12, 10.4), ("hz", 16): (15, 13.6), ("hz", 32): (30, 27.2),
            ("asc", 12): (10, 9.6), ("asc", 16): (13, 12.6), ("asc", 32): (26, 25.4),
            ("lat", 16): (17, 13), ("lat", 12): (13, 10),
            ("th", 16): (13, 15.0), ("th", 12): (10, 12.0)},
@@ -206,6 +207,11 @@ def main():
         px, base = metric("hz", size)
         f = font("hz%d" % size, px)
         out.append(c_array("FB_HZ%d" % size, b"".join(render(c, f, size, size, base) for c in hanzi)))
+    # 32 号汉字只有登机口指示牌版(大字目的地)用得到, 约 500KB, 其它版本不编进去
+    px, base = metric("hz", 32)
+    out.append("#ifdef FB_WANT_HZ32")
+    out.append(c_array("FB_HZ32", b"".join(render(c, font("hz32", px), 32, 32, base) for c in hanzi)))
+    out.append("#endif")
     # ASCII
     for size in (12, 16, 32):
         px, base = metric("asc", size)

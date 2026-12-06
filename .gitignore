@@ -8,6 +8,8 @@ preview/
 
 # 数据源密钥: 自己申请, 只放本地
 airlabs_key.txt
+aviationstack_key.txt
+variflight_key.txt
 
 # 电脑端运行时数据
 flightboard_host/airport.txt

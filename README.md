@@ -4,20 +4,26 @@
 
 - **屏幕**：2.4 寸 ST7789（240×320，横放）彩屏；也支持 UsartGPU 串口屏
 - **主控**：ESP32-C3（Super Mini 之类的小板都行）
-- **数据**：[AirLabs](https://airlabs.co)（全球机场）
+- **数据**：三选一：[飞常准 VariFlight](https://cmcp.variflight.com/#access)、[AirLabs](https://airlabs.co)、[aviationstack](https://aviationstack.com)（全球机场）
 - **两种用法**：插着 Mac 由电脑取数推送；或者配好 WiFi 后板子自己联网取数，完全不用电脑
 
-显示内容：航班时间、航班号、航司标志、目的地/出发地、航站楼、状态（计划 / 预计 / 延误 / 登机 / 取消……）。延误分级显示：晚 15 分钟以内按计划，15–29 分钟标「预计」，30 分钟以上整格标橙色「延误」。时间按机场当地时间显示，时区自动从航班数据里算。
+显示内容：航班时间、航班号、航司标志、目的地/出发地、航站楼、状态（计划 / 预计 / 延误 / 登机 / 取消……）。延误分级显示：晚 15 分钟以内按计划，15–29 分钟标「预计」，30 分钟以上整格标橙色「延误」。时间按机场当地时间显示，时区自动从航班数据（飞常准是机场信息）里算。
 
 ---
 
 ## 数据源密钥
 
-航班数据来自 [AirLabs](https://airlabs.co)，需要自己到 <https://airlabs.co> 注册申请一个密钥，没有密钥取不到数据。
+航班数据有三家可选，选一家自己申请密钥即可，没有密钥取不到数据：
 
-免费档每月 1000 次，程序已经按这个额度控制刷新频率：每轮取 3 次（出发 1 次 + 到达 2 次），约 140 分钟一轮。**同一个密钥不要同时给多块板子或多台电脑用**，额度会不够。
+| 数据源 | 申请地址 | 更新频率 | 说明 |
+|---|---|---|---|
+| 飞常准 VariFlight | <https://cmcp.variflight.com/#access>（申请 MCP Key） | 约 30 分钟一轮（出发 + 到达各 1 次） | 机场实时大屏：当前前后两三个小时的航班，有登机、延误、预计/实际时间；国内直连快 |
+| AirLabs | <https://airlabs.co> | 约 140 分钟一轮（3 次） | 免费档每月 1000 次 |
+| aviationstack | <https://aviationstack.com> | 约 16 小时一轮（2 次） | 免费档每月 100 次，只给当天一部分航班 |
 
-拿到密钥后写进 `flightboard_host/airlabs_key.txt`（一行），或者设环境变量 `AIRLABS_KEY`。板子脱离电脑使用时，密钥可以由电脑推送一次存进板子，也可以在板子的手机设置页里填写。
+**同一个密钥不要同时给多块板子或多台电脑用**，额度会不够。
+
+在电脑上：密钥写进 `flightboard_host/` 下的 `variflight_key.txt` / `airlabs_key.txt` / `aviationstack_key.txt`（一行），或者设环境变量 `VARIFLIGHT_KEY` / `AIRLABS_KEY` / `AVIATIONSTACK_KEY`；控制页面 `127.0.0.1:8377` 最下面一行选用哪家。板子脱离电脑使用时，密钥和选择由电脑推送存进板子（`$Q` / `$J` / `$V` 和 `$S`），也可以在板子的手机设置页里选数据源、填密钥。
 
 ---
 
@@ -128,7 +134,7 @@ bash tools/build_app.sh                        # 生成 ~/Applications/航班牌
 
 1. 板子第一次上电（或者 WiFi 连不上超过 45 秒）会自己开一个热点 **FlightBoard-XXXX**，屏幕上有提示。
 2. 手机连上这个热点，一般会自动弹出设置页；没弹的话浏览器打开 `192.168.4.1`。
-3. 选 WiFi、输入密码，填机场三字码、屏幕语言和 AirLabs 密钥，保存。
+3. 选 WiFi、输入密码，填机场三字码、屏幕语言；展开「数据源」选一家并填它的密钥，保存。
 
 之后板子通电就自己联网取数。插着电脑时由电脑负责取数，板子不重复取（省额度）；电脑超过 150 分钟没推来新数据，板子会自己接手。同一 WiFi 下用浏览器打开板子的 IP 也能进设置页。
 
@@ -158,7 +164,7 @@ python3 tools/make_font.py
 
 ## 数据来源与致谢
 
-- 航班数据：[AirLabs](https://airlabs.co)（其服务条款适用，请自行申请密钥）
+- 航班数据：[飞常准 VariFlight](https://cmcp.variflight.com/#access)、[AirLabs](https://airlabs.co)、[aviationstack](https://aviationstack.com)（各自的服务条款适用，请自行申请密钥）
 - 机场列表：[OurAirports](https://ourairports.com/data/)（公有领域）
 - 机场多语言名称：[Wikidata](https://www.wikidata.org)（CC0）
 - 航司标志（可选，自行生成）：[spydogenesis/airlines-logo](https://github.com/spydogenesis/airlines-logo)、[Jxck-S/airline-logos](https://github.com/Jxck-S/airline-logos)、Wikimedia Commons。标志是各航司的商标，仅用于辨认航司。

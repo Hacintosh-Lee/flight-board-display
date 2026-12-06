@@ -10,8 +10,12 @@
     host.py wifi       给屏幕配 WiFi(密码只在本机输入, 直接写进屏幕)
     host.py wifi-clear 清掉屏幕里存的 WiFi
 
-数据源: AirLabs(https://airlabs.co, 免费档每月 1000 次, 请自己申请密钥)。
-密钥放在同目录 airlabs_key.txt 里一行, 或环境变量 AIRLABS_KEY。
+数据源三选一(控制页面上选, 记在 settings.json 的 provider):
+  AirLabs        https://airlabs.co               免费档每月 1000 次, 140 分钟更新一轮
+  aviationstack  https://aviationstack.com        免费档每月 100 次, 16 小时更新一轮
+  飞常准 VariFlight https://cmcp.variflight.com/#access  MCP Key, 30 分钟更新一轮(机场实时大屏)
+密钥各放在同目录 airlabs_key.txt / aviationstack_key.txt / variflight_key.txt 里一行,
+或环境变量 AIRLABS_KEY / AVIATIONSTACK_KEY / VARIFLIGHT_KEY。
 
 端口自动找: 向每个没被别的程序占用的 usbmodem 口发 "$?", 回 "$ID,flightboard" 的就是。
 也可以用环境变量 FLIGHTBOARD_PORT 指定。
@@ -26,8 +30,13 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # Python 3.8 及以前
+    ZoneInfo = None
 
 import serial
 
@@ -59,18 +68,40 @@ MAX_FLIGHTS = 48
 
 
 AIRLABS_API = "https://airlabs.co/api/v9/schedules"
+AVIATIONSTACK_API = "https://api.aviationstack.com/v1/flights"
+VARIFLIGHT_MCP = "https://c-gw.variflight.com/chat_message/mcp/api"
+PROVIDERS = ("airlabs", "aviationstack", "variflight")
 _HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES_FILE = os.path.join(_HERE, "sources.json")   # 各机场的时区("tz:MEL": 660), 从航班数据里算出来的
 CACHE_FILE = os.path.join(_HERE, "cache.json")       # 上次取到的数据, 重启后不用重新取(省额度)
 
 
-def airlabs_key():
-    """AirLabs 密钥: airlabs_key.txt(不进 git) 或环境变量 AIRLABS_KEY。没有就取不了数。"""
-    k = os.environ.get("AIRLABS_KEY", "").strip()
-    f = os.path.join(_HERE, "airlabs_key.txt")
+def _key(name):
+    """密钥: 同目录 <name>_key.txt(不进 git) 或环境变量 <NAME>_KEY。没有就是空串。"""
+    k = os.environ.get(name.upper() + "_KEY", "").strip()
+    f = os.path.join(_HERE, name + "_key.txt")
     if not k and os.path.exists(f):
         k = open(f).read().strip()
     return k
+
+
+def airlabs_key():
+    return _key("airlabs")
+
+
+def aviationstack_key():
+    return _key("aviationstack")
+
+
+def variflight_key():
+    return _key("variflight")
+
+
+def hide_keys(s):
+    for k in (airlabs_key(), aviationstack_key(), variflight_key()):
+        if k:
+            s = s.replace(k, "***")
+    return s
 
 
 def load_json(path, default):
@@ -96,7 +127,8 @@ SOURCES = load_json(SOURCES_FILE, {})
 UI_PORT = 8377                      # 只听本机: http://127.0.0.1:8377
 CMDQ = queue.Queue()                # 页面发来的操作, 主循环醒来就处理
 SETTINGS_FILE = os.path.join(_HERE, "settings.json")
-SETTINGS = dict({"lang": "zh"}, **load_json(SETTINGS_FILE, {}))   # lang: 屏幕和页面的语种 zh / en / th
+# lang: 屏幕和页面的语种 zh / en / th; provider: 数据源 airlabs / aviationstack
+SETTINGS = dict({"lang": "zh", "provider": "airlabs"}, **load_json(SETTINGS_FILE, {}))
 LANGS = ("zh", "en", "th")
 BOARD = {"tft": False, "th": False}  # 连着的屏幕: 是不是 TFT 彩屏 / 能不能显示泰文
 # status: offline 屏幕没连 / loading 正在取数 / ok 有数据 / error 取数失败(error 里是原因)
@@ -132,7 +164,7 @@ def place(code):
 
 
 def log(*a):
-    line = " ".join(str(x) for x in a).replace(airlabs_key() or "\0", "***")
+    line = hide_keys(" ".join(str(x) for x in a))
     print(time.strftime("[%m-%d %H:%M:%S]"), line, flush=True)
 
 
@@ -236,14 +268,216 @@ def fetch_airlabs(kind):
     return int(time.time()), pick(rows)
 
 
+def _local_epoch(s, tz):
+    """aviationstack 的时间是机场当地时间, 却标着 +00:00: 去掉假时区, 按机场时区换算成 epoch"""
+    try:
+        t = datetime.strptime(s[:16], "%Y-%m-%dT%H:%M")
+    except (TypeError, ValueError):
+        return 0
+    return int(t.replace(tzinfo=tz).timestamp())
+
+
+def fetch_aviationstack(kind):
+    """aviationstack: 免费档每月只有 100 次, 一次最多 100 行、不能按时间排序,
+    给的是这个机场当天的一部分航班(多是几个小时之后的), 所以屏幕上的航班会比 AirLabs 少、也更旧。"""
+    key = aviationstack_key()
+    if not key:
+        raise RuntimeError("没有 aviationstack 密钥: 到 https://aviationstack.com 免费申请, 放进 aviationstack_key.txt")
+    me, other = ("departure", "arrival") if kind == "D" else ("arrival", "departure")
+    url = "%s?access_key=%s&%s_iata=%s&limit=100" % (AVIATIONSTACK_API, key, me[:3], AIRPORT)
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            data = json.load(r)
+    except urllib.error.HTTPError as e:  # 密钥不对、额度用完时是 4xx, 原因在正文里
+        try:
+            data = json.load(e)
+        except ValueError:
+            raise RuntimeError("aviationstack: HTTP %d" % e.code)
+    if data.get("error"):
+        er = data["error"]
+        raise RuntimeError("aviationstack: %s" % (er.get("message") or er.get("code") or er))
+    flights = data.get("data") or []
+    tzname = next((f[me].get("timezone") for f in flights if (f.get(me) or {}).get("timezone")), None)
+    tz = None
+    if tzname and ZoneInfo:
+        try:
+            tz = ZoneInfo(tzname)
+        except Exception:
+            tz = None
+    if tz is None:  # 认不出时区: 用上次记下的(没有就北京时间)
+        tz = timezone(timedelta(minutes=SOURCES.get("tz:" + AIRPORT, 480)))
+    off = int(datetime.now(tz).utcoffset().total_seconds() // 60)
+    if SOURCES.get("tz:" + AIRPORT) != off:
+        SOURCES["tz:" + AIRPORT] = off
+        save_json(SOURCES_FILE, SOURCES)
+    rows = []
+    for f in flights:
+        fl = f.get("flight") or {}
+        if fl.get("codeshared"):
+            continue  # 代码共享: 这一行是挂名的航班号, 实际承运的那条另有一行
+        a, b = f.get(me) or {}, f.get(other) or {}
+        sched = _local_epoch(a.get("scheduled"), tz)
+        if not sched or not b.get("iata") or not fl.get("iata"):
+            continue
+        est = _local_epoch(a.get("estimated"), tz)
+        late = int(a.get("delay") or 0)
+        if late and est <= sched:
+            est = sched + late * 60  # 只给了延误分钟数
+        raw = (f.get("flight_status") or "").lower()
+        if raw in ("cancelled", "diverted"):
+            st = "C"
+        elif raw == "landed":
+            st = "A" if kind == "A" else "D"
+        elif raw == "active":           # 已经在天上
+            st = "D" if kind == "D" else ("L" if late >= 15 else "S")
+        else:
+            st = "L" if late >= 15 else "S"
+        rows.append((sched, st, "$F,%s,%d,%d,%s,%s,%s,%s,%s" % (
+            kind, sched, est if est and est != sched else 0,
+            clean(fl.get("iata"), 8), clean(b.get("iata"), 3),
+            clean(a.get("terminal"), 2), st, city_en(b.get("iata")))))
+    if not rows:
+        raise RuntimeError("aviationstack 返回 0 条")
+    return int(time.time()), pick(rows)
+
+
+# 飞常准是国内服务: 开着 VPN 时走代理反而连不上(TLS 被断), 所以先直连, 直连不通再走系统代理
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def vf_call(tool, args):
+    """调飞常准 MCP 的一个工具: 先 initialize 拿会话号, 再 tools/call。返回 structuredContent。"""
+    key = variflight_key()
+    if not key:
+        raise RuntimeError("没有飞常准 MCP Key: 到 https://cmcp.variflight.com/#access 申请, 放进 variflight_key.txt")
+    hdr = {"Authorization": "Bearer " + key, "Content-Type": "application/json",
+           "Accept": "application/json, text/event-stream", "User-Agent": UA}
+
+    def post(body, sid=None):
+        h = dict(hdr, **({"Mcp-Session-Id": sid} if sid else {}))
+        req = urllib.request.Request(VARIFLIGHT_MCP, json.dumps(body).encode(), h)
+        try:
+            try:
+                return _DIRECT.open(req, timeout=30)
+            except urllib.error.HTTPError:
+                raise
+            except urllib.error.URLError:
+                return urllib.request.urlopen(req, timeout=30)
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                raise RuntimeError("飞常准: MCP Key 不对(401)")
+            raise RuntimeError("飞常准: HTTP %d %s" % (e.code, e.read()[:120].decode("utf-8", "replace")))
+
+    r = post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                         "clientInfo": {"name": "flightboard", "version": "1"}}})
+    sid = r.headers.get("Mcp-Session-Id")
+    r.read()
+    r = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": args}}, sid)
+    raw = r.read().decode("utf-8", "replace")
+    if "event-stream" in (r.headers.get("Content-Type") or ""):  # 回的是 SSE: 只要 data: 行
+        raw = "\n".join(ln[5:] for ln in raw.splitlines() if ln.startswith("data:"))
+    d = json.loads(raw)
+    if d.get("error"):
+        raise RuntimeError("飞常准: %s" % (d["error"].get("message") or d["error"]))
+    res = d.get("result") or {}
+    texts = " ".join(c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text")
+    if res.get("isError"):
+        raise RuntimeError("飞常准: %s" % texts[:160])
+    sc = res.get("structuredContent")
+    if sc is None and "：" in texts:  # 老格式: JSON 只在文字里
+        sc = json.loads(texts.split("：", 1)[1])
+    return sc or {}
+
+
+def vf_tz():
+    """机场时区(东经为正的分钟数): 飞常准的大屏只给当地时间, 时区要另查机场信息; 一周查一次(夏令时)"""
+    k = "tz:" + AIRPORT
+    if k in SOURCES and time.time() - SOURCES.get("tzt:" + AIRPORT, 0) < 7 * 86400:
+        return SOURCES[k]
+    try:
+        off = vf_call("getAirportInfoByCode", {"code": AIRPORT})["item"]["baseInfo"]["offsetTime"]
+        SOURCES[k] = int(off) // 60
+        SOURCES["tzt:" + AIRPORT] = int(time.time())
+        save_json(SOURCES_FILE, SOURCES)
+    except Exception as e:
+        log("飞常准查时区失败, 沿用旧的:", e)
+    return SOURCES.get(k, 480)
+
+
+# 飞常准大屏的中文状态 -> 屏幕状态码
+VF_STATUS = {"取消": "C", "提前取消": "C", "备降": "C", "返航": "C",
+             "正在登机": "B", "催促登机": "B", "登机结束": "B", "延误": "L", "延误预警": "L"}
+
+
+def fetch_variflight(kind):
+    """飞常准 机场实时大屏(getAirportFlightBoard): 当前起前后两三个小时的 100 个航班, 已去掉代码共享,
+    有登机、延误、预计/实际时间。时间是机场当地时间。"""
+    tz = timezone(timedelta(minutes=vf_tz()))
+    items = vf_call("getAirportFlightBoard", {"local": AIRPORT, "out": "0" if kind == "D" else "1"}).get("items") or []
+    me, other = ("dep", "arrival") if kind == "D" else ("arr", "departure")
+
+    def at(day, hm):
+        try:
+            return int(datetime.strptime(day + " " + hm, "%Y-%m-%d %H:%M").replace(tzinfo=tz).timestamp())
+        except (TypeError, ValueError):
+            return 0
+
+    rows = []
+    for f in items:
+        day = f.get(me + "Date") or f.get("depDate")
+        sched = at(day, f.get(me + "PlanHour"))
+        fn, oth = f.get("flightNumber"), f.get(other + "Code")
+        if not sched or not fn or not oth:
+            continue
+        est = at(day, f.get(me + "ActHour") or f.get(me + "EstHour"))
+        if est and est < sched - 12 * 3600:   # 过了午夜
+            est += 86400
+        elif est > sched + 12 * 3600:
+            est -= 86400
+        raw = (f.get("flightStatus") or "").strip()
+        st = VF_STATUS.get(raw)
+        if raw in ("起飞", "到达"):
+            st = "D" if kind == "D" else ("A" if raw == "到达" else None)
+        if st is None:  # 计划 / 到达页上已起飞(还在天上) / 没见过的状态: 按晚没晚算
+            st = "L" if est and est - sched >= 15 * 60 else "S"
+        term = (f.get(me + "Terminal") or "").upper()
+        if re.match(r"T\d", term):
+            term = term[1:]   # "T2" -> "2": 屏幕自己会加 T
+        if len(term) > 2:
+            term = ""     # 曼谷的 "MAIN" 之类: 屏幕上只放得下 T1 这种
+        rows.append((sched, st, "$F,%s,%d,%d,%s,%s,%s,%s,%s" % (
+            kind, sched, est if est and est != sched else 0,
+            clean(fn, 8), clean(oth, 3), clean(term, 2), st, city_en(oth))))
+    if not rows:
+        raise RuntimeError("飞常准返回 0 条")
+    return int(time.time()), pick(rows)
+
+
+def provider():
+    return SETTINGS.get("provider") if SETTINGS.get("provider") in PROVIDERS else "airlabs"
+
+
 def fetch_every():
+    if provider() == "variflight":
+        # 大屏只覆盖前后两三个小时, 要勤一点; 一轮两次(出发 + 到达), 30 分钟一轮 ≈ 2900 次/月
+        return 30 * 60
+    if provider() == "aviationstack":
+        # 免费档 100 次/月, 一轮两次(出发 + 到达): 16 小时一轮 ≈ 90 次/月, 留点给出错重试
+        return 16 * 3600
     # AirLabs 免费档 1000 次/月, 一轮三次(出发 1 + 到达 2): 140 分钟一轮 ≈ 940 次/月, 留点给出错重试
     return 140 * 60
 
 
+def retry_after():
+    """两边都失败后多久再试: aviationstack 额度太少, 不能两分钟一试"""
+    return {"aviationstack": 30 * 60, "variflight": 5 * 60}.get(provider(), 120)
+
+
 def fetch(kind):
     """kind: 'D' 出发 / 'A' 到达。返回 (抓取时间 epoch, [记录行...])"""
-    return fetch_airlabs(kind)
+    return {"aviationstack": fetch_aviationstack, "variflight": fetch_variflight}.get(provider(), fetch_airlabs)(kind)
 
 
 # ---------------- 串口 ----------------
@@ -375,7 +609,10 @@ class UI(BaseHTTPRequestHandler):
             a = AIRPORT_DB.get(AIRPORT)
             self._send(200, dict(STATE, airport=AIRPORT, zh=a[5] if a else "", city=a[1] if a else "",
                                  country=a[4] if a else "", en=a[7] if a and len(a) > 7 else "",
-                                 th=a[8] if a and len(a) > 8 else "", lang=SETTINGS["lang"]))
+                                 th=a[8] if a and len(a) > 8 else "", lang=SETTINGS["lang"],
+                                 provider=provider(), keys={"airlabs": bool(airlabs_key()),
+                                                            "aviationstack": bool(aviationstack_key()),
+                                                            "variflight": bool(variflight_key())}))
         else:
             self._send(404, {"error": "not found"})
 
@@ -401,6 +638,15 @@ class UI(BaseHTTPRequestHandler):
             SETTINGS["lang"] = lang
             save_json(SETTINGS_FILE, SETTINGS)
             CMDQ.put(None)  # 只是叫醒主循环, 马上推一次
+            self._send(200, {"ok": True})
+        elif self.path == "/api/provider":
+            p = body.get("provider")
+            if p not in PROVIDERS:
+                return self._send(400, {"error": "provider: airlabs / aviationstack / variflight"})
+            if p != provider():
+                SETTINGS["provider"] = p
+                save_json(SETTINGS_FILE, SETTINGS)
+                CMDQ.put("!refetch")  # 换了数据源: 马上按新的取一次
             self._send(200, {"ok": True})
         else:
             self._send(404, {"error": "not found"})
@@ -428,8 +674,14 @@ def push(ser, cache):
     ser.write(("$C,%d\n" % LANGS.index(screen_lang())).encode())  # 语种: 0 中 1 英 2 泰
     # 顶栏的地名后面本来就跟着三字码, 去掉名字里为区分同城机场加的三字码("东京 HND" -> "东京")
     ser.write(encode("$L,%s\n" % re.sub(r"\s+%s$" % AIRPORT, "", place(AIRPORT))))  # 没有中文名的机场, 顶栏显示这个英文城市名
-    if airlabs_key():  # 拔掉电脑后板子自己走 WiFi 取 AirLabs 用
+    # 拔掉电脑后板子自己走 WiFi 取数用: 两家的密钥都带上, 再告诉它用哪家
+    if airlabs_key():
         ser.write(("$J,%s\n" % airlabs_key()).encode())
+    if aviationstack_key():
+        ser.write(("$V,%s\n" % aviationstack_key()).encode())
+    if variflight_key():
+        ser.write(("$Q,%s\n" % variflight_key()).encode())
+    ser.write(("$S,%d\n" % PROVIDERS.index(provider())).encode())
     for kind, (scraped, lines) in cache.items():
         if not lines:
             continue
@@ -458,10 +710,10 @@ def refresh(cache):
             ok = True
             log("取数 %s: %d 条" % (kind, len(lines)))
         except Exception as e:  # 网络抖动不该让常驻进程退出, 沿用旧数据
-            err = str(e).replace(airlabs_key() or "\0", "***")
+            err = hide_keys(str(e))
             log("取数 %s 失败: %s" % (kind, err))
     if ok:
-        save_json(CACHE_FILE, {"airport": AIRPORT, "time": time.time(), "data": cache})
+        save_json(CACHE_FILE, {"airport": AIRPORT, "provider": provider(), "time": time.time(), "data": cache})
     STATE["error"] = "" if ok else err
     return ok
 
@@ -469,7 +721,8 @@ def refresh(cache):
 def load_cache():
     """重启后接着用上次取的数据, 没过期就不重新取。返回 (cache, 取数时间)。"""
     c = load_json(CACHE_FILE, {})
-    if c.get("airport") != AIRPORT or not c.get("data") or time.time() - c.get("time", 0) > fetch_every():
+    if (c.get("airport") != AIRPORT or c.get("provider", "airlabs") != provider() or not c.get("data")
+            or time.time() - c.get("time", 0) > fetch_every()):
         return {}, 0
     return {k: (v[0], v[1]) for k, v in c.get("data", {}).items()}, c["time"]
 
@@ -492,7 +745,12 @@ def run(once=False):
     while True:
         sync_state(ser, cache, last_fetch)
         while not CMDQ.empty():
-            want = CMDQ.get() or want   # None = 只是叫醒(改了设置)
+            c = CMDQ.get()
+            if c == "!refetch":         # 换了数据源
+                cache, last_fetch = {}, 0
+                log("数据源改成 %s" % provider())
+                continue
+            want = c or want            # None = 只是叫醒(改了设置)
         if want and ser is None and set_airport(want):
             # 屏幕没插着也先记下来, 页面马上显示新机场; want 留着, 等屏幕接上再告诉它
             log("换机场(等屏幕接上再发): %s %s" % (AIRPORT, city_en(AIRPORT, 30)))
@@ -528,8 +786,8 @@ def run(once=False):
             if time.time() - last_fetch >= fetch_every():
                 sync_state(ser, cache, last_fetch)
                 ok = refresh(cache)
-                # 两边都失败: 两分钟后再试, 不等满一轮
-                last_fetch = time.time() if ok else time.time() - fetch_every() + 120
+                # 两边都失败: 过一会儿再试(AirLabs 2 分钟, aviationstack 30 分钟), 不等满一轮
+                last_fetch = time.time() if ok else time.time() - fetch_every() + retry_after()
                 STATE["status"] = "ok" if cache else "error"
             push(ser, cache)
             if once:

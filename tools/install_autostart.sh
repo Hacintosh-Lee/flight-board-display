@@ -20,7 +20,7 @@ fi
 pkill -f "flightboard_host/host.py" 2>/dev/null || true   # 手动起的那个占着串口
 mkdir -p "$DST"
 cp "$SRC/host.py" "$SRC/ui.html" "$SRC/airports.json" "$SRC/countries.json" "$DST/"   # 程序 + 控制页面 + 世界机场清单
-for k in airlabs_key.txt; do
+for k in airlabs_key.txt aviationstack_key.txt variflight_key.txt; do
   [ -f "$SRC/$k" ] && cp "$SRC/$k" "$DST/" && chmod 600 "$DST/$k"
 done
 [ -f "$DST/airport.txt" ] || cp "$SRC/airport.txt" "$DST/" 2>/dev/null || true

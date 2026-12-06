@@ -40,6 +40,10 @@
 
 #define DEFAULT_AIRPORT "CAN"  // 电脑端可用 $A 改, 存在 flash 里
 #define AIRLABS_URL "https://airlabs.co/api/v9/schedules"
+// 板子上用明文 HTTP: 国内直连 Cloudflare 时, 100 KB 的 HTTPS 响应常常下到一半就卡住(实测两次都断)。
+// 代价是密钥在网上明文传(免费档的密钥, 只能查航班)。电脑端仍走 HTTPS。
+#define AVSTACK_URL "http://api.aviationstack.com/v1/flights"
+#define VF_MCP_URL "https://c-gw.variflight.com/chat_message/mcp/api"
 
 // ---------- 调色板: 颜色号 -> RGB888, 开机用 SCC 写进屏幕 ----------
 enum {
@@ -180,6 +184,13 @@ static bool mirror = false;  // 把发给屏幕的命令同时回显到 USB, 电
 static Preferences prefs;
 static String wifiSsid, wifiPass;
 static String alKey;  // AirLabs 密钥(电脑端 $J 带过来, 或在手机设置页里填)
+static String avKey;  // aviationstack 密钥(电脑端 $V, 或手机设置页)
+static String vfKey;  // 飞常准 MCP Key(电脑端 $Q, 或手机设置页)
+static uint8_t srcSel = 0;  // 数据源: 0 AirLabs / 1 aviationstack / 2 飞常准(电脑端 $S, 或手机设置页)
+static String tzName;  // aviationstack 给的机场时区名("Asia/Shanghai"), 手机设置页用它算出当前的 UTC 偏移
+static String &keyOf(uint8_t s) { return s == 2 ? vfKey : s == 1 ? avKey : alKey; }
+static const char *keyPref(uint8_t s) { return s == 2 ? "vfkey" : s == 1 ? "avkey" : "alkey"; }
+static const String &curKey() { return keyOf(srcSel); }
 static bool apOn = false;      // 设置热点开着
 static char apName[24] = "FlightBoard";
 static char airport[4] = DEFAULT_AIRPORT;
@@ -859,6 +870,210 @@ static void drawPage(int kind, int page) {
   drawFooter(kind, page, pagesOf(kind));
 }
 
+#ifdef GATE_SIGN
+// ---------------- 登机口指示牌版 ----------------
+// 照机场登机口单航班屏的版式: 一块屏只放"这个口下一班要走的航班"。
+//   顶部: 航司标志 + 航班号(32 号)            航站楼
+//   中间: 目的地中文大字 + 英文            右边色块: 预计出发 / Estimated / 08:54
+//   下面: 下一班  MU2157 上海虹桥 09:20
+//   底栏: 某某机场欢迎您 / Welcome to ...        时钟
+// 每块各算指纹, 只重画变了的那块; 不翻页。
+#define G_BOX_X 204   // 右边状态色块
+#define G_TOP_H 50
+#define G_MID_Y 56
+#define G_MID_B 150
+#define G_NEXT_Y 158
+#define G_FOOT_Y 198
+static uint32_t gateSig[4];
+
+// 放大 2x2 的 16 号字(TFT 上换成真正的 32 号字模): 汉字 32 宽, 半角 16 宽
+static int bigW(const char *s) {
+  int w = 0;
+  for (const char *p = s; *p; p++) {
+    if ((uint8_t)*p >= 0x81 && p[1]) { w += 32; p++; } else w += 16;
+  }
+  return w;
+}
+static String big(int x, int y, const char *s, int color) {
+  String r = "DSD(16,"; r += x; r += ','; r += y; r += ",'"; r += s; r += "',2,2,"; r += color; r += ");";
+  return r;
+}
+
+// 英文地名: 板子自带的表优先; 去掉同城机场后缀的三字码 ("Shanghai PVG" -> "Shanghai")
+static void enPlace(const char *iata, const char *fallback, char *out, size_t n) {
+  const char *pl = fbPlace(iata, 1);
+  strlcpy(out, pl ? pl : (fallback && fallback[0] && nameLang != 2) ? fallback : iata, n);
+  size_t k = strlen(out);
+  if (k > 4 && out[k - 4] == ' ' && !strcmp(out + k - 3, iata)) out[k - 4] = 0;
+}
+
+static String gateLogo(int x, int y, const char *fn, int k) {
+  char code[3] = {fn[0], fn[1], 0};
+  int lg = tft::findLogo(code);
+  if (lg >= 0) return cmd("LOGO(%d,%d,%d,%d);", x, y, lg, k);
+  const Airline *al = findAirline(fn);
+  int bbg = al ? al->bg : B_GREY, bfg = al ? al->fg : C_WHITE;
+  int w = 22 * k, h = 17 * k;
+  String s = cmd("CBOF(%d,%d,%d,%d,%d,%d);SBC(%d);", x, y, x + w - 1, y + h - 1, 3 * k, bbg, bbg);
+  return s + (k > 1 ? big(x + w / 2 - 16, y + h / 2 - 16, code, bfg) : txt(12, x + 5, y + 3, code, bfg));
+}
+
+static void gateSend(int i, const String &s) {
+  uint32_t h = fnv(s);
+  if (h == gateSig[i]) return;
+  gateSig[i] = h;
+  scr(s);
+}
+
+static void drawGate() {
+  // 这个口的航班: 出发表里还没起飞的第一班, 和它后面一班
+  const Flight *f = nullptr, *nx = nullptr;
+#ifdef GATE_STATIC
+  // 固定画面(不再联网取数): 浦东出发, 取自电脑端缓存的接下来几小时航班; 按时钟显示还没走的第一班和下一班
+  static const Flight sf[] = {
+      {1796312100, 0, "MU543", "SIN", "1", 'S', ""},
+      {1796312100, 0, "QR871", "DOH", "2", 'S', ""},
+      {1796312700, 0, "W576", "IKA", "2", 'S', ""},
+      {1796313300, 0, "MS952", "CAI", "2", 'S', ""},
+      {1796313300, 0, "MU6023", "SGN", "1", 'S', ""},
+      {1796314200, 0, "FM863", "KUL", "1", 'S', ""},
+      {1796314200, 0, "LH727", "MUC", "2", 'S', ""},
+      {1796314200, 0, "MU735", "SYD", "1", 'S', ""},
+      {1796314200, 0, "MU779", "AKL", "1", 'S', ""},
+      {1796314200, 0, "SQ825", "SIN", "2", 'S', ""},
+      {1796314500, 0, "MU553", "CDG", "1", 'S', ""},
+      {1796314500, 0, "MU739", "MEL", "1", 'S', ""},
+      {1796315100, 0, "FM847", "BKK", "1", 'S', ""},
+      {1796316300, 0, "MU219", "FRA", "1", 'S', ""},
+      {1796316600, 0, "MU217", "GVA", "1", 'S', ""},
+      {1796316900, 0, "MU703", "IST", "1", 'S', ""},
+      {1796317200, 0, "MU709", "MAD", "1", 'S', ""},
+      {1796317500, 0, "5J5323", "CEB", "2", 'S', ""},
+      {1796317800, 0, "MM876", "HND", "2", 'S', ""},
+      {1796317800, 0, "MU231", "DUB", "1", 'S', ""},
+      {1796318100, 0, "VZ3525", "BKK", "2", 'S', ""},
+      {1796318400, 0, "MU243", "MXP", "1", 'S', ""},
+      {1796318400, 0, "MU249", "BCN", "1", 'S', ""},
+      {1796319000, 0, "CA967", "MXP", "2", 'S', ""},
+      {1796319000, 0, "OZ368", "ICN", "1", 'S', ""},
+      {1796319300, 0, "5J679", "MNL", "2", 'S', ""},
+      {1796319300, 0, "D7331", "KUL", "2", 'S', ""},
+      {1796319300, 0, "HO1659", "BRU", "2", 'S', ""},
+  };
+  const int sn = sizeof(sf) / sizeof(sf[0]);
+  uint32_t now0 = nowEpoch();
+  int k = 0;
+  while (now0 && k < sn - 2 && (sf[k].est ? sf[k].est : sf[k].sched) <= now0) k++;
+  f = &sf[k], nx = k + 1 < sn ? &sf[k + 1] : nullptr;
+  const char *airport = "PVG", *aptName = "";
+#else
+  for (int i = 0; i < visN[0]; i++) {
+    const Flight *c = &boards[0].f[visIdx[0][i]];
+    if (c->st == 'D' || c->st == 'A') continue;
+    if (!f) f = c;
+    else { nx = c; break; }
+  }
+#endif
+  if (needCls) {
+    sendPalette();
+    scr("LANG(0);CLS(0);");
+    memset(gateSig, 0, sizeof(gateSig));
+    needCls = false;
+  }
+  char t[6], en[24];
+
+  // 顶部: 标志 + 航班号 + 航站楼
+  String s = cmd("BOXF(0,0,319,%d,%d);SBC(%d);", G_TOP_H - 1, C_BG, C_BG);
+  s += cmd("BOXF(0,%d,319,%d,%d);", G_TOP_H, G_TOP_H + 1, C_LINE);
+  if (f) {
+    s += gateLogo(10, 8, f->fn, 2);
+    s += cmd("SBC(%d);", C_BG);
+    s += big(64, 9, f->fn, C_WHITE);
+    if (f->term[0]) {
+      char tm[4];
+      snprintf(tm, sizeof(tm), "T%s", f->term);
+      s += big(310 - bigW(tm), 9, tm, C_DIM);
+    }
+  }
+  gateSend(0, s);
+
+  // 中间: 目的地 + 状态色块
+  s = cmd("BOXF(0,%d,319,%d,%d);SBC(%d);", G_MID_Y, G_MID_B, C_BG, C_BG);
+  if (!f) {
+    s += txt(16, 12, 84, S_NOFLIGHT, C_SOFT);
+    s += txt(16, 12, 106, "No flights", C_DIM);
+  } else {
+    const char *zh = fbCityGbk(f->iata);
+    enPlace(f->iata, f->city, en, sizeof(en));
+    int room = G_BOX_X - 12 - 8;
+    if (zh && bigW(zh) <= room) {
+      s += big(12, 66, zh, C_WHITE);
+      s += txt(textW(16, en) <= room ? 16 : 12, 12, 108, en, C_SOFT);
+    } else if (zh) {
+      s += txt(16, 12, 76, zh, C_WHITE);
+      s += txt(textW(16, en) <= room ? 16 : 12, 12, 100, en, C_SOFT);
+    } else {
+      s += txt(textW(16, en) <= room ? 16 : 12, 12, 88, en, C_WHITE);
+    }
+
+    // 状态色块: 平时黄色"预计出发"; 晚 30 分钟以上橙色"航班延误"; 登机绿色; 取消红色
+    int late = f->est ? (int)((int32_t)(f->est - f->sched) / 60) : 0;
+    int bg = C_AMBER;
+    const char *zl = S_G_EST, *el = "Estimated";
+    uint32_t tm = f->est ? f->est : f->sched;
+    if (f->st == 'C') { bg = C_RED; zl = S_G_CANCEL; el = "Cancelled"; tm = 0; }
+    else if (f->st == 'B') { bg = C_GREEN; zl = S_G_BOARD; el = "Boarding"; }
+    else if (late >= LATE_MAJOR_MIN || f->st == 'L') { bg = C_ORANGE; zl = S_G_DELAY; el = "Delayed"; }
+    else if (!f->est) { zl = S_G_SCHED; el = "Scheduled"; }
+    int cx = (G_BOX_X + 312) / 2;
+    s += cmd("CBOF(%d,%d,312,%d,4,%d);SBC(%d);", G_BOX_X, G_MID_Y + 4, G_MID_B - 4, bg, bg);
+    int ty = tm ? G_MID_Y + 12 : G_MID_Y + 28;
+    s += txt(16, cx - textW(16, zl) / 2, ty, zl, C_INK);
+    s += txt(12, cx - textW(12, el) / 2, ty + 20, el, C_INK);
+    if (tm) {
+      hhmm(tm, t);
+      s += big(cx - 40, ty + 40, t, C_INK);
+    }
+  }
+  gateSend(1, s);
+
+  // 下一班
+  s = cmd("BOXF(0,%d,319,%d,%d);", G_NEXT_Y, G_FOOT_Y - 1, C_BG);
+  if (nx) {
+    int y = G_NEXT_Y + 4;
+    s += cmd("BOXF(0,%d,319,%d,%d);SBC(%d);", y, y + 26, C_ROW_A, C_ROW_A);
+    s += txt(12, 12, y + 2, S_G_NEXT, C_DIM);
+    s += txt(12, 12, y + 14, "Next", C_DIM);
+    s += gateLogo(56, y + 5, nx->fn, 1);
+    s += cmd("SBC(%d);", C_ROW_A);
+    s += txt(16, 84, y + 5, nx->fn, C_AMBER);
+    const char *zh = fbCityGbk(nx->iata);
+    if (!zh) { enPlace(nx->iata, nx->city, en, sizeof(en)); zh = en; }
+    s += txt(textW(16, zh) <= 140 ? 16 : 12, 158, y + 5, zh, C_WHITE);
+    hhmm(nx->est ? nx->est : nx->sched, t);
+    s += txt(16, 308 - textW(16, t), y + 5, t, C_WHITE);
+  }
+  gateSend(2, s);
+
+  // 底栏: 欢迎语 + 时钟
+  s = cmd("BOXF(0,%d,319,239,%d);SBC(%d);", G_FOOT_Y, C_HDR, C_HDR);
+  {
+    const char *zh = fbCityGbk(airport);
+    String w = zh ? String(zh) + S_JICHANG + S_G_WELCOME : String(S_G_WELCOME);
+    s += txt(16, 10, G_FOOT_Y + 5, w.c_str(), C_WHITE);
+    enPlace(airport, aptName, en, sizeof(en));
+    String e = String("Welcome to ") + en;
+    s += txt(12, 10, G_FOOT_Y + 24, e.c_str(), C_SOFT);
+    char clk[6] = "--:--";
+    uint32_t now = nowEpoch();
+    if (now) hhmm(now, clk);
+    s += big(310 - 80, G_FOOT_Y + 5, clk, C_AMBER);
+  }
+  gateSend(3, s);
+  shownMin = curMinute();
+}
+#endif
+
 static int waitState = -1;  // 取数状态(F_*), 由 WiFi 取数那边更新
 static void drawWaiting() {
   sendPalette();
@@ -875,11 +1090,11 @@ static void drawWaiting() {
   else if (apHint) l1 = T(S_W_AP), l2 = T(S_W_AP2);
   else if (!wifiSsid.length()) l1 = T(S_W_NOWIFI);
   else if (WiFi.status() != WL_CONNECTED) l1 = T(S_W_CONN);
-  else if (waitState == 6) l1 = T(S_W_NOKEY), l2 = T(S_W_NOKEY2);
+  else if (waitState == 5) l1 = T(S_W_NOKEY), l2 = T(S_W_NOKEY2);  // 数值同下面的 FR_* (FR_NOKEY = 5)
   else if (waitState == 3) l1 = T(S_W_QUOTA), l2 = T(S_W_QUOTA2);
   else if (waitState == 1) l1 = T(S_W_NET);
   else if (waitState == 2) l1 = T(S_W_HTTP);
-  else if (waitState == 5) l1 = T(S_W_NOFL), l2 = T(S_W_TAP_APT);
+  else if (waitState == 4) l1 = T(S_W_NOFL), l2 = T(S_W_TAP_APT);  // FR_EMPTY
 #ifdef DISPLAY_TFT
   if (l2 == T(S_W_TAP) || l2 == T(S_W_TAP_APT)) l2 = "";  // 彩屏没有触摸, 不提示"点一下"
 #endif
@@ -924,6 +1139,7 @@ struct SlowReader {
   WiFiClient &c;
   uint32_t bytes = 0;  // 读到多少字节, 出错时带进诊断
   char why = '-';      // 为什么停: c 对方关了连接 / t 等太久
+  uint32_t patience = 15000;  // 两段数据之间最多等多久(aviationstack 服务器慢, 给它更长)
   uint8_t buf[1024];
   int pos = 0, len = 0;
   explicit SlowReader(WiFiClient &cl) : c(cl) {}
@@ -931,7 +1147,7 @@ struct SlowReader {
     uint32_t t0 = millis();
     while (!c.available()) {
       if (!c.connected()) return why = 'c', c.available() > 0;
-      if (millis() - t0 > 15000) return why = 't', false;
+      if (millis() - t0 > patience) return why = 't', false;
       usbPump();
       delay(2);
     }
@@ -1008,9 +1224,26 @@ static void stageKeep(const Flight &f) {
   if (f.sched < staging.f[worst].sched) staging.f[worst] = f;
 }
 
+// airlabs.co 走 Cloudflare, 有三个地址。国内网络时常只有其中某一个连不上(其他网站都正常),
+// 域名每次解析又总给同一个, 于是一直"网络不通"。连不上就换另外几个地址再试(TLS 里照样带域名)。
+struct AirlabsClient : WiFiClientSecure {
+  int connect(const char *host, uint16_t port, int32_t timeout) override {
+    if (WiFiClientSecure::connect(host, port, timeout)) return 1;
+    IPAddress first;
+    WiFi.hostByName(host, first);
+    for (const char *a : {"104.26.11.212", "172.67.68.213", "104.26.10.212"}) {
+      IPAddress ip;
+      ip.fromString(a);
+      if (ip == first) continue;
+      if (WiFiClientSecure::connect(ip, port, host, nullptr, nullptr, nullptr)) return 1;
+    }
+    return 0;
+  }
+};
+
 static int airlabsPart(int kind, const char *status, uint32_t now, int &total) {
   const String me = kind == 0 ? "dep" : "arr", other = kind == 0 ? "arr" : "dep";
-  WiFiClientSecure cli;
+  AirlabsClient cli;
   cli.setInsecure();
   HTTPClient http;
   http.useHTTP10(true);
@@ -1028,7 +1261,19 @@ static int airlabsPart(int kind, const char *status, uint32_t now, int &total) {
   }
   int code = http.GET();
   if (code != 200) {
-    DIAG("airlabs http %d", code);
+    if (code < 0) {
+      // 连不上: 查一下是域名、TCP 还是 TLS 那一步, 再拿国内站点对照, 分清是不是整个外网都不通
+      IPAddress ip;
+      bool dnsOk = WiFi.hostByName("airlabs.co", ip);
+      WiFiClient t;
+      bool tcpOk = dnsOk && t.connect(ip, 443, 6000);
+      t.stop();
+      WiFiClient b;
+      bool ctl = b.connect("www.baidu.com", 443, 6000);
+      b.stop();
+      DIAG("airlabs http %d dns %s tcp %d ctl %d", code, dnsOk ? ip.toString().c_str() : "x", tcpOk, ctl);
+    } else
+      DIAG("airlabs http %d", code);
     http.end();
     return code < 0 ? FR_NET : code == 429 ? FR_QUOTA : FR_HTTP;
   }
@@ -1143,6 +1388,321 @@ static int fetchAirlabs(int kind) {
   return FR_OK;
 }
 
+// ---- aviationstack ----
+// 免费档每月 100 次, 一次最多 100 行、不能排序: 给的是这个机场当天的一部分航班(多是几个小时之后的)。
+// 一轮两次请求(出发、到达各一), 16 小时一轮 ≈ 90 次/月。
+// 时间是机场当地时间却标着 +00:00, 按 tzMin 换成 UTC; 时区名记下来, 手机设置页据此算偏移(含夏令时)。
+#define AVSTACK_EVERY_MS (16UL * 3600 * 1000)
+#define AVSTACK_RETRY_MS (60UL * 60 * 1000)
+
+// "2026-12-06T18:00:00+00:00"(实为当地时间) -> UTC epoch
+static uint32_t parseLocalIso(const char *s) {
+  int y, mo, d, h, mi;
+  if (!s || sscanf(s, "%d-%d-%dT%d:%d", &y, &mo, &d, &h, &mi) != 5) return 0;
+  return epochOf(y, mo, d, h, mi) - tzMin * 60;
+}
+
+static int fetchAvstack(int kind) {
+  uint32_t fetchT0 = millis();
+  uint32_t now = nowEpoch();
+  const char *me = kind == 0 ? "departure" : "arrival", *other = kind == 0 ? "arrival" : "departure";
+  WiFiClient cli;
+  HTTPClient http;
+  http.useHTTP10(true);
+  http.setUserAgent("flightboard-esp32/1.0");
+  http.setTimeout(20000);
+  String url = String(AVSTACK_URL) + "?access_key=" + avKey + "&" + (kind == 0 ? "dep" : "arr") + "_iata=" + airport +
+               "&limit=100";
+  if (!http.begin(cli, url)) {
+    DIAG("begin");
+    return FR_NET;
+  }
+  int code = http.GET();
+  if (code < 0) {
+    DIAG("avs http %d", code);
+    http.end();
+    return FR_NET;
+  }
+  if (code != 200) {
+    // 密钥不对、额度用完时是 4xx, 原因在正文里: {"error":{"code":"usage_limit_reached",...}}
+    String body = http.getString();
+    http.end();
+    body.toLowerCase();
+    DIAG("avs http %d %.40s", code, body.c_str());
+    return body.indexOf("limit") >= 0 ? FR_QUOTA : body.indexOf("access_key") >= 0 ? FR_NOKEY : FR_HTTP;
+  }
+  JsonDocument filter;
+  filter["error"] = true;
+  JsonObject ff = filter["data"][0].to<JsonObject>();
+  ff["flight_status"] = true;
+  ff["flight"]["iata"] = true;
+  ff["flight"]["codeshared"] = true;
+  for (const char *k : {"timezone", "terminal", "scheduled", "estimated", "delay"}) ff[me][k] = true;
+  ff[other]["iata"] = true;
+
+  JsonDocument doc;
+  SlowReader rd{http.getStream()};
+  rd.patience = 40000;  // 实测出发那次整页 16 秒, 到达那次中途停了 15 秒以上
+  DeserializationError err = deserializeJson(doc, rd, DeserializationOption::Filter(filter));
+  http.end();
+  if (err) {
+    // 下到一半断了也按"出错"算: 另一边成功时, 一小时后单独补这一边(不马上重试, 额度太少)
+    DIAG("avs json %s at %u %c heap %u", err.c_str(), (unsigned)rd.bytes, rd.why, (unsigned)ESP.getFreeHeap());
+    return FR_HTTP;
+  }
+  if (!doc["error"].isNull()) {
+    String e = String(doc["error"]["code"] | "") + (doc["error"]["message"] | "");
+    e.toLowerCase();
+    DIAG("avs %.60s", e.c_str());
+    return e.indexOf("limit") >= 0 ? FR_QUOTA : e.indexOf("access_key") >= 0 ? FR_NOKEY : FR_HTTP;
+  }
+  staging.n = 0;
+  staging.dataTime = now;
+  int total = 0;
+  for (JsonObject o : doc["data"].as<JsonArray>()) {
+    total++;
+    JsonObject a = o[me];
+    const char *tzn = a["timezone"] | "";
+    if (tzn[0] && tzName != tzn && strlen(tzn) < 40) {
+      tzName = tzn;
+      prefs.putString("tzn", tzName);
+    }
+    if (!o["flight"]["codeshared"].isNull()) continue;  // 挂名的航班号, 实际承运的那条另有一行
+    Flight f;
+    memset(&f, 0, sizeof(f));
+    f.sched = parseLocalIso(a["scheduled"] | (const char *)nullptr);
+    uint32_t est = parseLocalIso(a["estimated"] | (const char *)nullptr);
+    int late = a["delay"] | 0;
+    if (late && est <= f.sched) est = f.sched + late * 60;  // 只给了延误分钟数
+    f.est = est != f.sched ? est : 0;
+    strlcpy(f.fn, o["flight"]["iata"] | "", sizeof(f.fn));
+    strlcpy(f.iata, o[other]["iata"] | "", sizeof(f.iata));
+    if (!f.sched || !f.fn[0] || !f.iata[0]) continue;
+    strlcpy(f.term, a["terminal"] | "", sizeof(f.term));
+    String raw = o["flight_status"] | "";
+    raw.toLowerCase();
+    if (raw == "cancelled" || raw == "diverted") f.st = 'C';
+    else if (raw == "landed") f.st = kind ? 'A' : 'D';
+    else if (raw == "active") f.st = kind == 0 ? 'D' : late >= 15 ? 'L' : 'S';
+    else f.st = late >= 15 ? 'L' : 'S';
+    uint32_t t = f.est ? f.est : f.sched;
+    bool keep = t + 600 >= now;
+    if (f.st == 'L') keep = f.sched + 4 * 3600 >= now;
+    if (f.st == 'C') keep = f.sched + 3600 >= now;
+    if (!keep) continue;
+    clean(f.fn);
+    clean(f.term);
+    stageKeep(f);
+  }
+  if (staging.n == 0) {
+    DIAG("avs empty of %d", total);
+    return FR_EMPTY;
+  }
+  DIAG("avs ok %d of %d in %ums heap %u", staging.n, total, (unsigned)(millis() - fetchT0), (unsigned)ESP.getFreeHeap());
+  commit(kind, true);
+  return FR_OK;
+}
+
+// ---- 飞常准 VariFlight(MCP 的"机场实时大屏") ----
+// 国内服务, 国内直连很快。给的是当前前后两三个小时的 100 个航班, 已去掉代码共享,
+// 有登机/延误/预计/实际时间; 时间是机场当地时间, 时区另用"机场信息"查一次(一周一次, 管夏令时)。
+// 走 MCP 协议: 先 initialize 拿会话号(响应头 Mcp-Session-Id), 再 tools/call; 结果是 SSE, JSON 在 "data:" 后面。
+#define VF_EVERY_MS (30UL * 60 * 1000)
+#define VF_RETRY_MS (10UL * 60 * 1000)
+
+static int vfCode = 0;  // 最近一次 HTTP 状态码(负数是连接那一步的错), 带进诊断
+static char vfConn[24] = "";  // 连接那一步怎么走的, 带进诊断
+
+// 域名查不到或连不上时, 换飞常准网关的两个已知地址直接连(TLS 里照样带域名)
+struct VfClient : WiFiClientSecure {
+  int connect(const char *host, uint16_t port, int32_t timeout) override {
+    _timeout = timeout;
+    IPAddress ip;
+    bool dns = WiFi.hostByName(host, ip);
+    if (dns && WiFiClientSecure::connect(ip, port, host, nullptr, nullptr, nullptr)) {
+      snprintf(vfConn, sizeof(vfConn), "dns");
+      return 1;
+    }
+    for (const char *a : {"183.162.196.148", "103.14.135.195"}) {
+      IPAddress x;
+      x.fromString(a);
+      if (dns && x == ip) continue;
+      if (WiFiClientSecure::connect(x, port, host, nullptr, nullptr, nullptr)) {
+        snprintf(vfConn, sizeof(vfConn), "%s %s", dns ? "ip" : "nodns", a);
+        return 1;
+      }
+    }
+    snprintf(vfConn, sizeof(vfConn), "%s fail %d", dns ? "dns" : "nodns", lastError(nullptr, 0));
+    return 0;
+  }
+};
+
+// 发一个 MCP 请求。sid 空 = initialize(顺带把会话号写进 sid)。成功时 http 停在响应体开头, 由调用方读。
+static int vfPost(HTTPClient &http, VfClient &cli, String &sid, const String &body) {
+  http.useHTTP10(true);  // 不要分块传输, 流里直接是正文
+  http.setUserAgent("flightboard-esp32/1.0");
+  http.setTimeout(20000);
+  if (!http.begin(cli, VF_MCP_URL)) return vfCode = -100, FR_NET;
+  http.addHeader("Authorization", "Bearer " + vfKey);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Accept", "application/json, text/event-stream");
+  if (sid.length()) http.addHeader("Mcp-Session-Id", sid);
+  const char *hk[] = {"Mcp-Session-Id"};
+  http.collectHeaders(hk, 1);
+  int code = vfCode = http.POST(body);
+  if (code < 0) return FR_NET;
+  if (code == 401 || code == 403) return FR_NOKEY;
+  if (code == 429) return FR_QUOTA;
+  if (code != 200) return FR_HTTP;
+  if (!sid.length()) sid = http.header("Mcp-Session-Id");
+  return FR_OK;
+}
+
+// SSE: 跳过 "id:..."、"event:..." 几行, 停在 "data:" 后面
+static bool skipToData(SlowReader &rd) {
+  const char *pat = "data:";
+  int m = 0;
+  for (int i = 0; i < 4096; i++) {
+    int c = rd.read();
+    if (c < 0) return false;
+    m = c == pat[m] ? m + 1 : (c == 'd' ? 1 : 0);
+    if (m == 5) return true;
+  }
+  return false;
+}
+
+// 调一个工具, 结果按 filter 解析进 doc。返回 FR_*
+static int vfCall(int kind, const char *tool, const String &args, JsonDocument &filter, JsonDocument &doc) {
+  VfClient cli;
+  cli.setInsecure();
+  String sid;
+  {
+    HTTPClient http;
+    int r = vfPost(http, cli, sid, F("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":"
+                                     "\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"flightboard\",\"version\":\"1\"}}}"));
+    http.end();
+    if (r != FR_OK || !sid.length()) {
+      DIAG("vf init %d http %d conn %s heap %u", r, vfCode, vfConn, (unsigned)ESP.getFreeHeap());
+      return r != FR_OK ? r : FR_HTTP;
+    }
+  }
+  HTTPClient http;
+  int r = vfPost(http, cli, sid, String("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"") + tool +
+                                     "\",\"arguments\":" + args + "}}");
+  if (r != FR_OK) {
+    DIAG("vf %s %d http %d", tool, r, vfCode);
+    http.end();
+    return r;
+  }
+  SlowReader rd{http.getStream()};
+  // 实测回的总是 SSE; 万一是纯 JSON, skipToData 找不到 "data:" 就当出错
+  filter["error"] = true;
+  filter["result"]["isError"] = true;
+  DeserializationError err = skipToData(rd) ? deserializeJson(doc, rd, DeserializationOption::Filter(filter))
+                                            : DeserializationError::InvalidInput;
+  http.end();
+  if (err) {
+    DIAG("vf json %s at %u %c heap %u", err.c_str(), (unsigned)rd.bytes, rd.why, (unsigned)ESP.getFreeHeap());
+    return FR_HTTP;
+  }
+  if (!doc["error"].isNull() || (doc["result"]["isError"] | false)) {
+    String e = doc["error"]["message"] | "isError";
+    DIAG("vf %s err %.50s", tool, e.c_str());
+    e.toLowerCase();
+    return e.indexOf("limit") >= 0 || e.indexOf("quota") >= 0 ? FR_QUOTA : FR_HTTP;
+  }
+  return FR_OK;
+}
+
+// 机场时区: 换了机场或一周没查过就查一次(不成功就沿用旧的)
+static void vfEnsureTz(int kind) {
+  uint32_t now = nowEpoch();
+  if (prefs.getString("vftzapt", "") == airport && now - prefs.getULong("vftzt", 0) < 7UL * 86400) return;
+  JsonDocument filter, doc;
+  filter["result"]["structuredContent"]["item"]["baseInfo"]["offsetTime"] = true;
+  if (vfCall(kind, "getAirportInfoByCode", String("{\"code\":\"") + airport + "\"}", filter, doc) != FR_OK) return;
+  JsonVariant off = doc["result"]["structuredContent"]["item"]["baseInfo"]["offsetTime"];
+  if (off.isNull()) return;
+  int m = off.as<int>() / 60;
+  if (m >= -720 && m <= 840) {
+    if (m != tzMin) {
+      applyTz(m);
+      prefs.putShort("tz", (int16_t)m);
+      needCls = true;
+    }
+    prefs.putString("vftzapt", airport);
+    prefs.putULong("vftzt", now);
+  }
+}
+
+// "2026-12-06" + "15:20"(当地) -> UTC epoch
+static uint32_t vfTime(const char *day, const char *hm) {
+  int y, mo, d, h, mi;
+  if (!day || !hm || sscanf(day, "%d-%d-%d", &y, &mo, &d) != 3 || sscanf(hm, "%d:%d", &h, &mi) != 2) return 0;
+  return epochOf(y, mo, d, h, mi) - tzMin * 60;
+}
+
+static int fetchVariflight(int kind) {
+  uint32_t fetchT0 = millis();
+  uint32_t now = nowEpoch();
+  vfEnsureTz(kind);
+  const char *me = kind == 0 ? "dep" : "arr", *other = kind == 0 ? "arrivalCode" : "departureCode";
+  String k = me;
+  JsonDocument filter, doc;
+  JsonObject ff = filter["result"]["structuredContent"]["items"][0].to<JsonObject>();
+  for (const char *x : {"flightNumber", "flightStatus", "depDate"}) ff[x] = true;
+  ff[other] = true;
+  for (const char *x : {"Date", "PlanHour", "EstHour", "ActHour", "Terminal"}) ff[k + x] = true;
+  int r = vfCall(kind, "getAirportFlightBoard", String("{\"local\":\"") + airport + "\",\"out\":\"" + (kind ? "1" : "0") + "\"}",
+                 filter, doc);
+  if (r != FR_OK) return r;
+  staging.n = 0;
+  staging.dataTime = now;
+  int total = 0;
+  for (JsonObject o : doc["result"]["structuredContent"]["items"].as<JsonArray>()) {
+    total++;
+    const char *day = o[k + "Date"] | (const char *)nullptr;
+    if (!day || !*day) day = o["depDate"] | (const char *)nullptr;
+    Flight f;
+    memset(&f, 0, sizeof(f));
+    f.sched = vfTime(day, o[k + "PlanHour"] | (const char *)nullptr);
+    const char *act = o[k + "ActHour"] | "";
+    uint32_t est = vfTime(day, act[0] ? act : (o[k + "EstHour"] | (const char *)nullptr));
+    if (est && est + 12 * 3600 < f.sched) est += 86400;  // 过了午夜
+    else if (est > f.sched + 12 * 3600) est -= 86400;
+    f.est = est && est != f.sched ? est : 0;
+    strlcpy(f.fn, o["flightNumber"] | "", sizeof(f.fn));
+    strlcpy(f.iata, o[other] | "", sizeof(f.iata));
+    if (!f.sched || !f.fn[0] || !f.iata[0]) continue;
+    const char *term = o[k + "Terminal"] | "";
+    if (term[0] == 'T' && isdigit((unsigned char)term[1])) term++;  // "T2" -> "2": 屏幕自己会加 T
+    if (strlen(term) <= 2) strlcpy(f.term, term, sizeof(f.term));  // 曼谷的 "MAIN" 之类放不下, 不显示
+    String raw = o["flightStatus"] | "";
+    bool late = f.est && f.est >= f.sched + 15 * 60;
+    if (raw == "取消" || raw == "提前取消" || raw == "备降" || raw == "返航") f.st = 'C';
+    else if (raw == "正在登机" || raw == "催促登机" || raw == "登机结束") f.st = 'B';
+    else if (raw == "延误" || raw == "延误预警") f.st = 'L';
+    else if (raw == "到达") f.st = kind ? 'A' : 'D';
+    else if (raw == "起飞" && kind == 0) f.st = 'D';
+    else f.st = late ? 'L' : 'S';  // 计划 / 到达页上已起飞(还在天上)
+    uint32_t t = f.est ? f.est : f.sched;
+    bool keep = t + 600 >= now;
+    if (f.st == 'L') keep = f.sched + 4 * 3600 >= now;
+    if (f.st == 'C') keep = f.sched + 3600 >= now;
+    if (!keep) continue;
+    clean(f.fn);
+    clean(f.term);
+    stageKeep(f);
+  }
+  if (staging.n == 0) {
+    DIAG("vf empty of %d", total);
+    return FR_EMPTY;
+  }
+  DIAG("vf ok %d of %d in %ums heap %u", staging.n, total, (unsigned)(millis() - fetchT0), (unsigned)ESP.getFreeHeap());
+  commit(kind, true);
+  return FR_OK;
+}
+
 static void wifiStart() {
   if (!wifiSsid.length()) return;
   WiFi.mode(apOn ? WIFI_AP_STA : WIFI_STA);  // 设置热点开着时不能关掉它
@@ -1217,10 +1777,10 @@ static void wifiTask() {
   ensureDns();
   bool partial = false;
   int r;
-  if (!alKey.length()) {
+  if (!curKey().length()) {
     r = FR_NOKEY;  // 没密钥: 不取, 等手机设置页或电脑把密钥给过来
   } else {
-    int (*fetch)(int) = fetchAirlabs;
+    int (*fetch)(int) = srcSel == 2 ? fetchVariflight : srcSel == 1 ? fetchAvstack : fetchAirlabs;
     // 上一轮只成功了一边: 这次只补失败的那边, 不白扣另一边的额度
     bool doD = !retryOnly[0] && !retryOnly[1] ? true : retryOnly[0];
     bool doA = !retryOnly[0] && !retryOnly[1] ? true : retryOnly[1];
@@ -1241,13 +1801,19 @@ static void wifiTask() {
     }
   }
   netFails = r == FR_NET ? netFails + 1 : 0;
+  // aviationstack 每月只有 100 次: 连着出错时 1、2、4、8、16 小时退避, 网络不好也不会几天就把额度耗光
+  static uint8_t avFails = 0;
+  // (一边成功、另一边出错的 partial 也算: 不然只补那一边时会每小时一次一直补下去)
+  bool avBad = partial || (r != FR_OK && r != FR_EMPTY && r != FR_NET && r != FR_NOKEY);
+  avFails = srcSel == 1 && avBad ? min(avFails + 1, 5) : 0;
+  uint32_t avRetry = min(AVSTACK_RETRY_MS << (avFails ? avFails - 1 : 0), AVSTACK_EVERY_MS);
   if (netFails && netFails % 2 == 0) wifiKick();  // 连着两次(约 1 分钟)出不了外网
-  uint32_t wait = partial ? 20UL * 60 * 1000
-                  : r == FR_NOKEY ? (alKey.length() ? FETCH_RETRY_MS : 30000UL)
-                  : r == FR_OK || r == FR_EMPTY ? AIRLABS_EVERY_MS
+  uint32_t wait = partial ? (srcSel == 1 ? avRetry : srcSel == 2 ? VF_RETRY_MS : 20UL * 60 * 1000)
+                  : r == FR_NOKEY ? (curKey().length() ? FETCH_RETRY_MS : 30000UL)
+                  : r == FR_OK || r == FR_EMPTY ? (srcSel == 2 ? VF_EVERY_MS : srcSel == 1 ? AVSTACK_EVERY_MS : AIRLABS_EVERY_MS)
                   : r == FR_NET ? (netFails < 10 ? 30000UL : 180000UL)  // 没到服务器, 不扣额度
                   : r == FR_QUOTA ? 60UL * 60 * 1000
-                  : FETCH_RETRY_MS;
+                  : srcSel == 1 ? avRetry : srcSel == 2 ? VF_RETRY_MS : FETCH_RETRY_MS;
   nextFetchMs = millis() + wait;
   if (r != fetchState) dirty = true;
   fetchState = r;
@@ -1942,10 +2508,11 @@ static void handleLine(char *line) {
 #else
     const int tftScreen = 0;
 #endif
-    Serial.printf("$ID,flightboard,2,wifi=%d,ip=%s,dep=%d,arr=%d,key=%d,apt=%s,tft=%d,al=%d,ap=%d,th=1\n",
+    Serial.printf("$ID,flightboard,2,wifi=%d,ip=%s,dep=%d,arr=%d,key=%d,apt=%s,tft=%d,al=%d,ap=%d,th=1,src=%d,av=%d,vf=%d\n",
                   wifiSsid.length() ? (WiFi.status() == WL_CONNECTED ? 2 : 1) : 0,
                   WiFi.localIP().toString().c_str(), boards[0].n, boards[1].n,
-                  alKey.length() ? 1 : 0, airport, tftScreen, alKey.length() ? 1 : 0, apOn ? 1 : 0);
+                  curKey().length() ? 1 : 0, airport, tftScreen, alKey.length() ? 1 : 0, apOn ? 1 : 0, srcSel,
+                  avKey.length() ? 1 : 0, vfKey.length() ? 1 : 0);
     Serial.printf("$FD,D=%s,A=%s,next=%ld,now=%u\n", fetchDiag[0], fetchDiag[1],
                   (long)((int32_t)(nextFetchMs - millis()) / 1000), (unsigned)nowEpoch());
   } else if (c == 'T') {
@@ -2058,6 +2625,18 @@ static void handleLine(char *line) {
     needCls = true;
     dirty = true;
     Serial.printf("$OK,O,%d\n", r);
+  } else if (c == 'K') {
+    // 测网(不扣额度): 解析 airlabs.co, 再逐个 TCP 连它的几个地址和一个国内站点
+    IPAddress ip;
+    bool d = WiFi.hostByName("airlabs.co", ip);
+    String o = "$NT,dns=" + (d ? ip.toString() : String("x"));
+    for (const char *a : {"172.67.68.213", "104.26.11.212", "104.26.10.212"}) {
+      IPAddress x; x.fromString(a); WiFiClient t; uint32_t t0 = millis();
+      bool ok = t.connect(x, 443, 4000); t.stop();
+      o += String(",") + a + "=" + (ok ? String(millis() - t0) : String("x"));
+    }
+    WiFiClient b; o += String(",baidu=") + (b.connect("www.baidu.com", 443, 4000) ? "1" : "x"); b.stop();
+    Serial.println(o);
   } else if (c == 'G') {
     // 立刻走一轮 WiFi 取数(测试用, 扣 2 次额度)
     lastUsbMs = 0;
@@ -2072,6 +2651,27 @@ static void handleLine(char *line) {
     if (p && *p && alKey != p) {
       alKey = p;
       prefs.putString("alkey", alKey);
+    }
+  } else if (c == 'V') {
+    // aviationstack 密钥, 同 $J
+    if (p && *p && avKey != p) {
+      avKey = p;
+      prefs.putString("avkey", avKey);
+    }
+  } else if (c == 'Q') {
+    // 飞常准 MCP Key, 同 $J
+    if (p && *p && vfKey != p) {
+      vfKey = p;
+      prefs.putString("vfkey", vfKey);
+    }
+  } else if (c == 'S') {
+    // 数据源: 0 AirLabs / 1 aviationstack / 2 飞常准。电脑每次推送都会带; 变了才写 flash
+    uint8_t v = p && (*p == '1' || *p == '2') ? *p - '0' : 0;
+    if (v != srcSel) {
+      srcSel = v;
+      prefs.putUChar("src", v);
+      fetchState = waitState = -1;
+      dirty = true;
     }
   } else if (c == 'M') {
     // 镜像开关: 开的同时整屏重画一遍, 电脑端才能拿到完整画面
@@ -2157,11 +2757,21 @@ void setup() {
   wifiSsid = prefs.getString("ssid", "");
   wifiPass = prefs.getString("pass", "");
   alKey = prefs.getString("alkey", "");
+  avKey = prefs.getString("avkey", "");
+  vfKey = prefs.getString("vfkey", "");
+  srcSel = min((int)prefs.getUChar("src", 0), 2);
+  tzName = prefs.getString("tzn", "");
   strlcpy(airport, prefs.getString("apt", DEFAULT_AIRPORT).c_str(), sizeof(airport));
   strlcpy(aptName, prefs.getString("aname", "").c_str(), sizeof(aptName));
   nameLang = prefs.getUChar("lang", 0);
+#ifdef GATE_STATIC
+  applyTz(480);
+  nameLang = 0;
+  wifiStart();  // 固定画面版只用 WiFi 对时, 不取航班
+#else
   wifiStart();
   portalBegin();
+#endif
 }
 
 void loop() {
@@ -2169,6 +2779,28 @@ void loop() {
   static uint32_t lastDraw = 0;
 
   pollUsb();
+#ifdef GATE_STATIC
+  // 固定画面: 航班不变, 只有时钟每分钟走; USB 命令照常应答, 推来的数据不用
+  {
+    static uint32_t upSince = 0;
+    if (WiFi.status() == WL_CONNECTED) {
+      if (!upSince) {
+        upSince = millis() | 1;
+        ensureDns();
+        configTzTime(tzStr, "ntp.aliyun.com", "ntp.tencent.com", "pool.ntp.org");
+      } else if (!nowEpoch() && millis() - upSince > 60000) {
+        upSince = 0;  // 连上一分钟还对不上时: 重连再对
+        wifiKick();
+      }
+    } else upSince = 0;
+  }
+  if (needCls || !lastDraw || curMinute() != shownMin) {
+    needCls = true;
+    drawGate();
+    lastDraw = millis() | 1;
+  }
+  return;
+#endif
   portalTask();
   wifiTask();
   while (Serial1.available()) scrRx((char)Serial1.read());
@@ -2195,6 +2827,18 @@ void loop() {
     return;
   }
 
+#ifdef GATE_SIGN
+  // 登机口版: 不翻页。数据变了、分钟变了, 或者每 20 秒(航班起飞后要换下一班)重算一次
+  if (waitingShown || dirty || curMinute() != shownMin || millis() - lastDraw > 20000) {
+    if (waitingShown) needCls = true;
+    waitingShown = false;
+    dirty = false;
+    computeVis(0);
+    drawGate();
+    lastDraw = millis();
+  }
+  return;
+#endif
   bool turn = millis() - lastDraw >= PAGE_MS;
   bool dataOnly = dirty && !turn && !waitingShown;  // 同一页上数据变了: 只扫变化的行, 不重置翻页计时
   if (waitingShown || dirty || turn) {

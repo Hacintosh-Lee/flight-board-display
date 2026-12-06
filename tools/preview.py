@@ -130,13 +130,15 @@ class TftScreen(Screen):
         body = lg[lg.index("FB_LOGO_PX[] PROGMEM = {") + 24:]
         self.logo_px = [int(v) for v in re.sub(r"//[^\n]*", "", body[:body.index("};")]).replace("\n", "").split(",") if v.strip()]
 
-    def logo(self, x, y, idx):
+    def logo(self, x, y, idx, k=1):
         n = self.logo_w * self.logo_h
         px = self.img.load()
         for r in range(self.logo_h):
             inset = 1 if r in (0, self.logo_h - 1) else 0
             for c in range(inset, self.logo_w - inset):
-                px[x + c, y + r] = rgb565(self.logo_px[idx * n + r * self.logo_w + c])
+                for dy in range(k):
+                    for dx in range(k):
+                        px[x + c * k + dx, y + r * k + dy] = rgb565(self.logo_px[idx * n + r * self.logo_w + c])
 
     def run(self, line):
         for m in re.finditer(r"SBC\((\d+)\);", line):
@@ -145,12 +147,12 @@ class TftScreen(Screen):
         for m in re.finditer(r"[A-Z]+\d*(?:\((?:[^()']|'[^']*')*\))?;", line):
             one = m.group(0)
             sb = re.fullmatch(r"SBC\((\d+)\);", one)
-            lgm = re.fullmatch(r"LOGO\((\d+),(\d+),(\d+)\);", one)
+            lgm = re.fullmatch(r"LOGO\((\d+),(\d+),(\d+)(?:,(\d+))?\);", one)
             lang = re.fullmatch(r"LANG\((\d+)\);", one)
             if lang:
                 self.lang = int(lang.group(1))
             elif lgm:
-                self.logo(*(int(v) for v in lgm.groups()))
+                self.logo(*(int(v) for v in lgm.groups() if v is not None))
             elif sb:
                 self.bg = self.col(sb.group(1))
             else:
@@ -280,7 +282,10 @@ class TftScreen(Screen):
                 n = size * size // 2
                 try:
                     i = self.arr["FB_HZ_CODE"].index(code)
-                    self.glyph(x, y, self.arr["FB_HZ%d" % size][i * n:(i + 1) * n], size, size, fg, xs, ys)
+                    if big and "FB_HZ32" in self.arr:  # 登机口版: 32 号汉字字模
+                        self.glyph(x, y, self.arr["FB_HZ32"][i * 512:(i + 1) * 512], 32, 32, fg, 1, 1)
+                    else:
+                        self.glyph(x, y, self.arr["FB_HZ%d" % size][i * n:(i + 1) * n], size, size, fg, xs, ys)
                 except ValueError:
                     self.d.rectangle((x + 2, y + 2, x + size * xs - 3, y + size * ys - 3), fill=fg)
                 x += size * xs

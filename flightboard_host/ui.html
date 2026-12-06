@@ -68,6 +68,10 @@
   li.cur i { color: var(--accent); font-weight: 700; }
   li.cur.pop code { animation: pop .3s ease-out; }
   @keyframes pop { 40% { transform: scale(1.18); } }
+  /* 数据源: 很少改, 放在最底下一行 */
+  footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0 18px;
+           color: var(--soft); font-size: 13px; border-top: 1px solid var(--hover); }
+  footer .seg button { font-weight: 500; }
 </style>
 <main>
   <header>
@@ -80,18 +84,22 @@
     <select id="country"></select>
   </div>
   <ul id="list"></ul>
+  <footer><span id="srcl"></span>
+    <div class="seg" id="src"><button data-p="airlabs">AirLabs</button><button data-p="aviationstack">aviationstack</button><button data-p="variflight" id="vf">飞常准</button></div>
+  </footer>
 </main>
 <script>
 // 一个页面, 一件事: 选机场。右上角切语种: 屏幕和这个页面一起换。
-// 接口: GET /api/state 读状态, POST /api/airport {"code":"MEL"} 换机场, POST /api/lang {"lang":"zh|en|th"} 换语种。
+// 接口: GET /api/state 读状态, POST /api/airport {"code":"MEL"} 换机场, POST /api/lang {"lang":"zh|en|th"} 换语种,
+//       POST /api/provider {"provider":"airlabs|aviationstack|variflight"} 换数据源(底下一行)。
 const $ = id => document.getElementById(id);
 const COMMON = ["CAN","PEK","PVG","SZX","CTU","XIY","HKG","NRT","ICN","SIN","BKK","SYD","MEL","DXB","LHR","CDG","FRA","JFK","LAX"];
 const TEXT = {
-  zh: {search: "搜索机场", common: "常用", loading: "正在获取航班…", offline: "屏幕未连接", down: "后台没有运行",
+  zh: {src: "数据源", search: "搜索机场", common: "常用", loading: "正在获取航班…", offline: "屏幕未连接", down: "后台没有运行",
        error: "没有取到航班", ok: (d, a, t) => `${d} 出发 · ${a} 到达 · ${t} 更新`},
-  en: {search: "Search airports", common: "Popular", loading: "Loading flights…", offline: "Screen not connected", down: "Background service not running",
+  en: {src: "Data source", search: "Search airports", common: "Popular", loading: "Loading flights…", offline: "Screen not connected", down: "Background service not running",
        error: "No flights received", ok: (d, a, t) => `${d} departures · ${a} arrivals · updated ${t}`},
-  th: {search: "ค้นหาสนามบิน", common: "ยอดนิยม", loading: "กำลังโหลดเที่ยวบิน…", offline: "ยังไม่ได้เชื่อมต่อหน้าจอ", down: "บริการเบื้องหลังไม่ทำงาน",
+  th: {src: "แหล่งข้อมูล", search: "ค้นหาสนามบิน", common: "ยอดนิยม", loading: "กำลังโหลดเที่ยวบิน…", offline: "ยังไม่ได้เชื่อมต่อหน้าจอ", down: "บริการเบื้องหลังไม่ทำงาน",
        error: "ไม่ได้รับข้อมูลเที่ยวบิน", ok: (d, a, t) => `ขาออก ${d} · ขาเข้า ${a} · อัปเดต ${t}`},
 };
 let airports = [];        // 每项 [三字码, 城市, 机场名, 国家码, 国家中文, 中文名, 规模, 英文显示名, 泰文显示名]
@@ -189,6 +197,8 @@ function setLang(l) {
   lang = l;
   document.documentElement.lang = {zh: "zh-CN", en: "en", th: "th"}[l];
   $("q").placeholder = TEXT[l].search;
+  $("srcl").textContent = TEXT[l].src;
+  $("vf").textContent = l === "zh" ? "飞常准" : "VariFlight";
   drawCountries();
   title();
   draw();
@@ -225,6 +235,7 @@ async function poll() {
   }
   last = s;
   setLang(s.lang);
+  showProvider(s.provider);
   showAirport(s.airport);
   showState(s);
 }
@@ -244,6 +255,18 @@ $("lang").addEventListener("click", e => {
   if (last) last.lang = b.dataset.lang;
   fetch("/api/lang", {method: "POST", headers: {"Content-Type": "application/json", "X-Flightboard": "1"},
                       body: JSON.stringify({lang: b.dataset.lang})});
+});
+function showProvider(p) {
+  document.querySelectorAll("#src button").forEach(b => b.classList.toggle("on", b.dataset.p === p));
+}
+$("src").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b || b.classList.contains("on")) return;
+  showProvider(b.dataset.p);
+  showState(last = {status: "loading"});
+  pending = {code: current, until: Date.now() + 15000};
+  fetch("/api/provider", {method: "POST", headers: {"Content-Type": "application/json", "X-Flightboard": "1"},
+                          body: JSON.stringify({provider: b.dataset.p})}).then(poll);
 });
 $("country").addEventListener("change", () => { sel = -1; draw(); $("list").scrollTop = 0; });
 $("list").addEventListener("mousemove", e => { const li = e.target.closest("li"); if (li) setSel(+li.dataset.i); });

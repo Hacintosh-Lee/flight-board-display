@@ -74,18 +74,25 @@ details{margin-top:20px}summary{color:var(--mute);font-size:13px;cursor:pointer}
 <label id=lp></label><input id=pass type=password autocomplete=off>
 <label id=la></label><input id=apt maxlength=3 autocapitalize=characters autocomplete=off><div class=nm id=nm></div>
 <label id=ll></label><div class=seg id=lang><button data-v=0>中文</button><button data-v=1>EN</button><button data-v=2>ไทย</button></div>
-<details id=kd><summary id=lk></summary><label>AirLabs API key</label><input id=key type=password autocomplete=off></details>
+<details id=kd><summary id=lk></summary><div class=seg id=src style="margin-top:12px"><button data-v=0>AirLabs</button><button data-v=1>aviationstack</button><button data-v=2 id=vfb>飞常准</button></div>
+<label id=lkn></label><input id=key type=password autocomplete=off><div class=nm id=kq></div></details>
 <button class=go id=go></button><div class=msg id=msg></div>
 </main><script>
 const TX=[
-{t:'航班牌',w:'WiFi',p:'密码',a:'机场三字码',l:'屏幕语言',k:'数据源密钥',go:'保存',ok:'已连接 ',no:'未连接 WiFi',sc:'正在扫描…',bad:'找不到这个机场',sv:'已保存，正在连接…',done:'已连接，屏幕马上会更新',fail:'没连上，检查一下密码',kh:'已填写，留空不改',kn:'到 airlabs.co 免费申请'},
-{t:'Flight Board',w:'WiFi',p:'Password',a:'Airport code',l:'Screen language',k:'Data source key',go:'Save',ok:'Connected ',no:'WiFi not connected',sc:'Scanning…',bad:'Unknown airport',sv:'Saved, connecting…',done:'Connected, the screen will update shortly',fail:'Could not connect, check the password',kh:'Set, leave blank to keep',kn:'Free at airlabs.co'},
-{t:'ป้ายเที่ยวบิน',w:'WiFi',p:'รหัสผ่าน',a:'รหัสสนามบิน',l:'ภาษาหน้าจอ',k:'คีย์แหล่งข้อมูล',go:'บันทึก',ok:'เชื่อมต่อแล้ว ',no:'ยังไม่ได้เชื่อมต่อ WiFi',sc:'กำลังสแกน…',bad:'ไม่พบสนามบินนี้',sv:'บันทึกแล้ว กำลังเชื่อมต่อ…',done:'เชื่อมต่อแล้ว หน้าจอจะอัปเดตเร็วๆ นี้',fail:'เชื่อมต่อไม่ได้ ตรวจสอบรหัสผ่าน',kh:'ตั้งไว้แล้ว เว้นว่างเพื่อใช้ค่าเดิม',kn:'สมัครฟรีที่ airlabs.co'}];
-const $=i=>document.getElementById(i);let S={},L=0,X=TX[0];
+{t:'航班牌',w:'WiFi',p:'密码',a:'机场三字码',l:'屏幕语言',k:'数据源',go:'保存',ok:'已连接 ',no:'未连接 WiFi',sc:'正在扫描…',bad:'找不到这个机场',sv:'已保存，正在连接…',done:'已连接，屏幕马上会更新',fail:'没连上，检查一下密码',kh:'已填写，留空不改',kn:'到 %s 免费申请',q:['免费档每月 1000 次，约 2 小时更新一次','免费档每月 100 次，约 16 小时更新一次','填 MCP Key，约 30 分钟更新一次']},
+{t:'Flight Board',w:'WiFi',p:'Password',a:'Airport code',l:'Screen language',k:'Data source',go:'Save',ok:'Connected ',no:'WiFi not connected',sc:'Scanning…',bad:'Unknown airport',sv:'Saved, connecting…',done:'Connected, the screen will update shortly',fail:'Could not connect, check the password',kh:'Set, leave blank to keep',kn:'Free at %s',q:['Free plan: 1000 calls/month, updates about every 2 hours','Free plan: 100 calls/month, updates about every 16 hours','Use the MCP Key, updates about every 30 minutes']},
+{t:'ป้ายเที่ยวบิน',w:'WiFi',p:'รหัสผ่าน',a:'รหัสสนามบิน',l:'ภาษาหน้าจอ',k:'แหล่งข้อมูล',go:'บันทึก',ok:'เชื่อมต่อแล้ว ',no:'ยังไม่ได้เชื่อมต่อ WiFi',sc:'กำลังสแกน…',bad:'ไม่พบสนามบินนี้',sv:'บันทึกแล้ว กำลังเชื่อมต่อ…',done:'เชื่อมต่อแล้ว หน้าจอจะอัปเดตเร็วๆ นี้',fail:'เชื่อมต่อไม่ได้ ตรวจสอบรหัสผ่าน',kh:'ตั้งไว้แล้ว เว้นว่างเพื่อใช้ค่าเดิม',kn:'สมัครฟรีที่ %s',q:['แพ็กฟรี 1000 ครั้ง/เดือน อัปเดตประมาณทุก 2 ชั่วโมง','แพ็กฟรี 100 ครั้ง/เดือน อัปเดตประมาณทุก 16 ชั่วโมง','ใช้ MCP Key อัปเดตประมาณทุก 30 นาที']}];
+const SRC=['airlabs.co','aviationstack.com','cmcp.variflight.com'];
+const $=i=>document.getElementById(i);let S={},L=0,X=TX[0],P=0;
+// 机场时区现在比 UTC 快多少分钟(含夏令时): 板子从 aviationstack 记下时区名, 手机这边算; 没有就用手机自己的
+function tzo(){const d=new Date();d.setSeconds(0,0);if(S.tzn)try{const p=new Intl.DateTimeFormat('en-US',{timeZone:S.tzn,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).formatToParts(d),g=t=>+p.find(x=>x.type==t).value;
+return Math.round((Date.UTC(g('year'),g('month')-1,g('day'),g('hour'),g('minute'))-d.getTime())/60000)}catch(e){}return -d.getTimezoneOffset()}
 async function j(u,o){return (await fetch(u,o)).json()}
 function paint(){X=TX[L];$('t').textContent=X.t;$('lw').textContent=X.w;$('lp').textContent=X.p;$('la').textContent=X.a;
-$('ll').textContent=X.l;$('lk').textContent=X.k;$('go').textContent=X.go;$('key').placeholder=S.key?X.kh:X.kn;
-document.querySelectorAll('#lang button').forEach(b=>b.classList.toggle('on',+b.dataset.v==L));status();name()}
+$('ll').textContent=X.l;$('lk').textContent=X.k;$('go').textContent=X.go;
+$('lkn').textContent=['AirLabs API key','aviationstack API key','飞常准 MCP Key'][P];$('vfb').textContent=L?'VariFlight':'飞常准';$('key').placeholder=(S.keys||[])[P]?X.kh:X.kn.replace('%s',SRC[P]);$('kq').textContent=X.q[P];
+document.querySelectorAll('#lang button').forEach(b=>b.classList.toggle('on',+b.dataset.v==L));
+document.querySelectorAll('#src button').forEach(b=>b.classList.toggle('on',+b.dataset.v==P));status();name()}
 function status(){$('st').className='st'+(S.conn?' ok':'');$('sx').textContent=S.conn?X.ok+S.ssid+'  '+S.ip:X.no}
 async function name(){const c=$('apt').value.toUpperCase();if(c.length<3){$('nm').textContent='';return}
 const r=await j('/api/name?c='+c+'&l='+L);$('nm').textContent=r.name||X.bad}
@@ -93,16 +100,17 @@ async function scan(){const s=$('ssid');s.innerHTML='<option>'+X.sc+'</option>';
 const list=r.nets.slice();if(S.ssid&&!list.includes(S.ssid))list.unshift(S.ssid);
 list.forEach(n=>{const o=document.createElement('option');o.textContent=n;o.selected=n==S.ssid;s.appendChild(o)})}
 document.querySelectorAll('#lang button').forEach(b=>b.onclick=()=>{L=+b.dataset.v;paint()});
+document.querySelectorAll('#src button').forEach(b=>b.onclick=()=>{P=+b.dataset.v;$('key').value='';paint()});
 $('apt').oninput=()=>{$('apt').value=$('apt').value.toUpperCase();name()};
 $('go').onclick=async()=>{$('go').disabled=true;$('msg').textContent=X.sv;
-const f=new URLSearchParams({ssid:$('ssid').value,pass:$('pass').value,apt:$('apt').value.toUpperCase(),lang:L,key:$('key').value});
+const f=new URLSearchParams({ssid:$('ssid').value,pass:$('pass').value,apt:$('apt').value.toUpperCase(),lang:L,src:P,key:$('key').value,tzo:tzo()});
 const chg=$('ssid').value!=S.ssid||$('pass').value;
 try{await fetch('/api/save',{method:'POST',headers:{'X-Flightboard':'1'},body:f})}catch(e){}
 $('pass').value='';$('key').value='';
 for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,1500));try{S=await j('/api/state')}catch(e){continue}
 status();if(!chg||S.conn&&S.ssid==$('ssid').value){$('msg').textContent=X.done;break}if(i==19)$('msg').textContent=X.fail}
 $('go').disabled=false};
-(async()=>{S=await j('/api/state');L=S.lang;$('apt').value=S.apt;$('kd').open=!S.key;paint();scan()})();
+(async()=>{S=await j('/api/state');L=S.lang;P=S.src;$('apt').value=S.apt;$('kd').open=!S.keys[P];paint();scan()})();
 </script></body></html>)HTML";
 
 static void sendJson(JsonDocument &d) {
@@ -120,7 +128,11 @@ static void webState() {
   d["ip"] = conn ? WiFi.localIP().toString() : String();
   d["apt"] = airport;
   d["lang"] = nameLang;
-  d["key"] = alKey.length() > 0;  // 只说有没有, 不把密钥本身发出去
+  d["src"] = srcSel;
+  d["keys"][0] = alKey.length() > 0;  // 只说有没有, 不把密钥本身发出去
+  d["keys"][1] = avKey.length() > 0;
+  d["keys"][2] = vfKey.length() > 0;
+  d["tzn"] = tzName;
   d["dep"] = boards[0].n;
   d["arr"] = boards[1].n;
   sendJson(d);
@@ -177,11 +189,34 @@ static void webSave() {
     setAirport(apt.c_str());
     Serial.printf("$AP,%s\n", airport);  // 插着电脑的话, 让电脑跟着换, 由它马上取新机场的数据
   }
+  String src = web.arg("src");
+  if (src.length()) {
+    uint8_t v = (uint8_t)constrain(src.toInt(), 0, 2);
+    if (v != srcSel) {
+      srcSel = v;
+      prefs.putUChar("src", v);
+      nextFetchMs = millis();  // 换了数据源: 马上按新的取一次
+      fetchState = waitState = -1;
+      dirty = true;
+    }
+  }
+  // aviationstack 只给当地时间: 时区由手机算好带过来(AirLabs 自己能算, 不用)
+  String tzo = web.arg("tzo");
+  if (srcSel == 1 && tzo.length()) {
+    int m = tzo.toInt();
+    if (m != tzMin && m >= -720 && m <= 840) {
+      applyTz(m);
+      prefs.putShort("tz", (int16_t)m);
+      needCls = true;
+      dirty = true;
+    }
+  }
   String key = web.arg("key");
   key.trim();
-  if (key.length() && key != alKey) {
-    alKey = key;
-    prefs.putString("alkey", alKey);
+  String &dst = keyOf(srcSel);  // 填的是当前选中那家的密钥
+  if (key.length() && key != dst) {
+    dst = key;
+    prefs.putString(keyPref(srcSel), dst);
     nextFetchMs = millis();
     fetchState = waitState = -1;
     dirty = true;
