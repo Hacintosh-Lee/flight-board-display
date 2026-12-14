@@ -1,15 +1,16 @@
 // 手机设置页: 不用电脑也能配 WiFi、换机场、换语言、填数据源密钥。
 //
-// 没配过 WiFi, 或配了但 45 秒连不上时, 板子自己开一个热点 "FlightBoard-XXXX"(没有密码),
-// 屏幕上会提示。手机连上后一般会自动弹出设置页; 没弹就浏览器打开 192.168.4.1。
-// 连上家里 WiFi 以后热点再开 2 分钟就关; 之后在同一个 WiFi 下用板子的 IP 也能打开这个页面。
+// 板子一直开着一个热点 "FlightBoard-XXXX"(没有密码): 没配 WiFi 时用它配, 配好以后也不关,
+// 随时用手机连上它就能改机场、语言、WiFi、数据源。手机连上后一般会自动弹出设置页; 没弹就浏览器打开 192.168.4.1。
+// 在同一个 WiFi 下用板子的 IP 也能打开这个页面。
+// 设置页不会把 WiFi 密码和数据源密钥发出去(只说有没有), 所以别人连上热点也看不到。
 //
 // 本文件由 main.cpp 在定义完全局变量之后 include, 直接用那边的变量和函数。
 #pragma once
 
 static WebServer web(80);
 static DNSServer dnsSrv;
-static uint32_t apStopAt = 0, staLostMs = 0, staRetryMs = 0, applyWifiAt = 0;
+static uint32_t staLostMs = 0, staRetryMs = 0, applyWifiAt = 0;
 
 static void apStart() {
   if (apOn) return;
@@ -19,17 +20,6 @@ static void apStart() {
   // 热点开着时, 后台自动重连会不停换信道扫描, 手机那边会掉线; 改成没人连热点时才定时试一次
   WiFi.setAutoReconnect(false);
   apOn = true;
-  apStopAt = 0;
-  dirty = true;
-}
-
-static void apStop() {
-  if (!apOn) return;
-  dnsSrv.stop();
-  WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  apOn = false;
   dirty = true;
 }
 
@@ -252,7 +242,7 @@ static void portalBegin() {
   web.onNotFound(webOther);
   const char *hdrs[] = {"X-Flightboard"};
   web.collectHeaders(hdrs, 1);
-  if (!wifiSsid.length()) apStart();
+  apStart();  // 热点一直开着, 随时能用手机改设置
   web.begin();
 }
 
@@ -275,11 +265,8 @@ static void portalTask() {
 
   if (WiFi.status() == WL_CONNECTED) {
     staLostMs = 0;
-    if (apOn && !apStopAt) apStopAt = millis() + 120000UL;  // 给手机留时间看到"已连接"
-    if (apOn && (int32_t)(millis() - apStopAt) >= 0 && WiFi.softAPgetStationNum() == 0) apStop();
     return;
   }
-  apStopAt = 0;
   // 注意不能写 millis() | 1: 偶数时会比 millis() 大 1, 一减就下溢成很大的数, 开机立刻开热点
   if (!staLostMs) staLostMs = millis() ? millis() : 1;
   if (!apOn && (!wifiSsid.length() || (int32_t)(millis() - staLostMs) > 45000)) apStart();
