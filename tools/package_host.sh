@@ -11,7 +11,18 @@ cp "$ROOT/tools/install_autostart.sh" "$PKG/tools/"
 chmod +x "$PKG/tools/install_autostart.sh"
 OUT="$ROOT/manual/航班牌电脑端.zip"
 rm -f "$OUT"
-(cd "$TMP" && zip -qrX "$OUT" "航班牌电脑端" -x '.*')
+# 用 Python 打包: 文件名标成 UTF-8, Windows 和各种解压工具里中文文件夹名不乱码
+(cd "$TMP" && python3 - "$OUT" <<'PY'
+import os, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
+    for root, ds, fs in os.walk("航班牌电脑端"):
+        ds.sort()
+        z.write(root)
+        for f in sorted(fs):
+            if not f.startswith("."):
+                z.write(os.path.join(root, f))
+PY
+)
 rm -rf "$TMP"
 echo "已打包: $OUT"
 unzip -l "$OUT"
