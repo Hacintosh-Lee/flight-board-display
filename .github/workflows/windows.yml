@@ -30,6 +30,7 @@ jobs:
           $out = python flightboard_host/host.py status
           $out
           if ($out -notmatch "flightboard|航班牌") { throw "status 输出不对" }
+          exit 0  # 没插屏幕时 status 本来就返回 1
 
       - name: 打包 exe
         run: >
