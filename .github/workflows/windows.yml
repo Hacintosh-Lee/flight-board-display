@@ -23,7 +23,7 @@ jobs:
       - name: 安装依赖
         run: python -m pip install pyserial pyinstaller
 
-      - name: 源码直接跑: 没插屏幕时应该说找不到
+      - name: "源码直接跑: 没插屏幕时应该说找不到"
         env:
           PYTHONUTF8: "1"
         run: |
@@ -40,7 +40,7 @@ jobs:
           --add-data "flightboard_host/countries.json;."
           flightboard_host/host.py
 
-      - name: 试跑 exe: 控制页面、机场表能打开, 日志正常
+      - name: "试跑 exe: 控制页面、机场表能打开, 日志正常"
         run: |
           $dir = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\fb"
           Copy-Item dist\FlightBoard.exe $dir
