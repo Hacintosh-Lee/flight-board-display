@@ -17,8 +17,10 @@
 密钥各放在同目录 airlabs_key.txt / aviationstack_key.txt / variflight_key.txt 里一行,
 或环境变量 AIRLABS_KEY / AVIATIONSTACK_KEY / VARIFLIGHT_KEY。
 
-端口自动找: 向每个没被别的程序占用的 usbmodem 口发 "$?", 回 "$ID,flightboard" 的就是。
-也可以用环境变量 FLIGHTBOARD_PORT 指定。
+端口自动找: 向每个没被别的程序占用的 USB 串口(Mac 的 usbmodem / Windows 上乐鑫芯片的 COM 口)
+发 "$?", 回 "$ID,flightboard" 的就是。也可以用环境变量 FLIGHTBOARD_PORT 指定。
+
+Windows: 打包成 FlightBoard.exe(tools/build_windows.py), 双击就装成开机自启, 见 win_install()。
 """
 import getpass
 import json
@@ -40,6 +42,22 @@ except ImportError:  # Python 3.8 及以前
 
 import serial
 
+WINDOWS = sys.platform == "win32"
+# 程序文件和数据(密钥、设置、缓存)都放在程序所在的文件夹。打包成 exe 时是 exe 所在的文件夹。
+_HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+_RES = getattr(sys, "_MEIPASS", _HERE)  # 页面、机场表: exe 里自带的, 不用另外放
+if sys.stdout is None:  # Windows 上无窗口运行(开机自启)时没有控制台: 日志写进程序文件夹
+    try:
+        sys.stdout = sys.stderr = open(os.path.join(_HERE, "FlightBoard.log"), "a", encoding="utf-8", buffering=1)
+    except OSError:
+        sys.stdout = sys.stderr = open(os.devnull, "w")
+elif WINDOWS:  # 输出被重定向、系统编码又不是中文时, 打印中文不至于报错退出
+    for _f in (sys.stdout, sys.stderr):
+        try:
+            _f.reconfigure(errors="replace")
+        except Exception:
+            pass
+
 # 系统设了代理(比如 VPN 软件)时: Python 在 macOS 上每次请求前要判断"这个地址要不要绕过代理",
 # 判断时会先查一次 DNS; 这台 Mac 直连的 DNS 不通, 每个请求都白等 30 秒才走代理。
 # 把系统代理放进环境变量, 判断就改成只看 no_proxy 列表, 不再查 DNS。
@@ -52,11 +70,10 @@ import serial.tools.list_ports
 
 def _airport():
     """机场三字码: 环境变量 FLIGHTBOARD_AIRPORT > 同目录 airport.txt > 默认广州 CAN"""
-    here = os.path.dirname(os.path.abspath(__file__))
     v = os.environ.get("FLIGHTBOARD_AIRPORT", "").strip()
-    f = os.path.join(here, "airport.txt")
+    f = os.path.join(_HERE, "airport.txt")
     if not v and os.path.exists(f):
-        v = open(f).read().strip()
+        v = open(f, encoding="utf-8").read().strip()
     v = (v or "CAN").upper()
     return v if len(v) == 3 and v.isalpha() else "CAN"
 
@@ -71,7 +88,6 @@ AIRLABS_API = "https://airlabs.co/api/v9/schedules"
 AVIATIONSTACK_API = "https://api.aviationstack.com/v1/flights"
 VARIFLIGHT_MCP = "https://c-gw.variflight.com/chat_message/mcp/api"
 PROVIDERS = ("airlabs", "aviationstack", "variflight")
-_HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES_FILE = os.path.join(_HERE, "sources.json")   # 各机场的时区("tz:MEL": 660), 从航班数据里算出来的
 CACHE_FILE = os.path.join(_HERE, "cache.json")       # 上次取到的数据, 重启后不用重新取(省额度)
 
@@ -80,8 +96,10 @@ def _key(name):
     """密钥: 同目录 <name>_key.txt(不进 git) 或环境变量 <NAME>_KEY。没有就是空串。"""
     k = os.environ.get(name.upper() + "_KEY", "").strip()
     f = os.path.join(_HERE, name + "_key.txt")
+    if not k and not os.path.exists(f) and os.path.exists(f + ".txt"):
+        f += ".txt"  # Windows 默认不显示扩展名, 新建文本文件再改名常会变成 xxx_key.txt.txt
     if not k and os.path.exists(f):
-        k = open(f).read().strip()
+        k = open(f, encoding="utf-8-sig").read().strip()  # Windows 记事本存的可能带 BOM
     return k
 
 
@@ -106,7 +124,7 @@ def hide_keys(s):
 
 def load_json(path, default):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return default
@@ -114,7 +132,7 @@ def load_json(path, default):
 
 def save_json(path, obj):
     try:
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump(obj, f)
     except OSError:
         pass
@@ -137,7 +155,7 @@ STATE = {"connected": False, "status": "offline", "error": "", "dep": 0, "arr": 
 
 def _airport_db():
     """世界机场清单(tools/make_airports.py 生成): 三字码 -> [码, 城市, 机场名, 国家码, 国家, 中文名, 规模]"""
-    return {a[0]: a for a in load_json(os.path.join(_HERE, "airports.json"), [])}
+    return {a[0]: a for a in load_json(os.path.join(_RES, "airports.json"), [])}
 
 
 AIRPORT_DB = _airport_db()
@@ -482,7 +500,10 @@ def fetch(kind):
 
 # ---------------- 串口 ----------------
 def port_busy(dev):
-    """别的程序(比如监控屏的采集端)正开着的口不去碰, 免得往人家协议里塞垃圾。"""
+    """别的程序(比如监控屏的采集端)正开着的口不去碰, 免得往人家协议里塞垃圾。
+    Windows 不用查: 那边串口是独占的, 别人开着的口我们打不开。"""
+    if WINDOWS:
+        return False
     try:
         out = subprocess.run(["lsof", dev], capture_output=True, text=True, timeout=5).stdout
         return bool(out.strip())
@@ -520,9 +541,25 @@ def remember_board(sn):
         save_json(KNOWN_FILE, sorted(known_boards() | {sn}))
 
 
+def is_usb_board(p):
+    """可能是航班牌的串口: Mac 上是 usbmodem; 别的系统按 USB 厂商号认乐鑫(ESP32-C3 自带的 USB 口)"""
+    return "usbmodem" in p.device if sys.platform == "darwin" else p.vid == 0x303A
+
+
+def open_serial(dev):
+    if not WINDOWS:
+        return serial.Serial(dev, 115200, timeout=0.2, write_timeout=3)
+    # Windows 打开串口时默认拉 DTR/RTS, ESP32-C3 的 USB 口会把这当成复位信号: 先放下再打开
+    ser = serial.Serial(None, 115200, timeout=0.2, write_timeout=3)
+    ser.port = dev
+    ser.dtr = ser.rts = False
+    ser.open()
+    return ser
+
+
 def open_board():
     forced = os.environ.get("FLIGHTBOARD_PORT")
-    ports = [p for p in serial.tools.list_ports.comports() if "usbmodem" in p.device]
+    ports = [p for p in serial.tools.list_ports.comports() if is_usb_board(p)]
     present = {p.serial_number for p in ports if p.serial_number}
     NOT_BOARDS.intersection_update(present)  # 拔掉的就忘掉, 下次插上重新认
     sn = {p.device: p.serial_number for p in ports}
@@ -531,7 +568,7 @@ def open_board():
         if not forced and port_busy(dev):
             continue
         try:
-            ser = serial.Serial(dev, 115200, timeout=0.2, write_timeout=3)
+            ser = open_serial(dev)
         except (serial.SerialException, OSError):
             continue
         time.sleep(0.3)
@@ -554,7 +591,7 @@ def set_airport(code):
     if len(code) != 3 or not code.isalpha() or code == AIRPORT:
         return False
     AIRPORT = code
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "airport.txt"), "w") as f:
+    with open(os.path.join(_HERE, "airport.txt"), "w", encoding="utf-8") as f:
         f.write(code + "\n")
     return True
 
@@ -602,7 +639,7 @@ class UI(BaseHTTPRequestHandler):
         if path in static:
             name, ctype = static[path]
             try:
-                self._send(200, open(os.path.join(_HERE, name), "rb").read(), ctype or "application/json; charset=utf-8")
+                self._send(200, open(os.path.join(_RES, name), "rb").read(), ctype or "application/json; charset=utf-8")
             except OSError:
                 self._send(404, {"error": name + " missing"})
         elif path == "/api/state":
@@ -815,10 +852,67 @@ def run(once=False):
             last_fetch = 0
 
 
+# ---------------- Windows: 双击 exe 就装成开机自启 ----------------
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def ui_running():
+    try:
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+            "http://127.0.0.1:%d/api/state" % UI_PORT, timeout=2)
+        return True
+    except Exception:
+        return False
+
+
+def win_install():
+    """双击 FlightBoard.exe: 登记成开机自启(当前用户, 不用管理员), 在后台运行, 打开控制页面。
+    已经在运行就只打开页面。程序就在它所在的文件夹里跑, 密钥文件也放这里。"""
+    import webbrowser
+    import winreg
+    if ui_running():
+        webbrowser.open("http://127.0.0.1:%d" % UI_PORT)
+        return 0
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+        winreg.SetValueEx(k, "FlightBoard", 0, winreg.REG_SZ, '"%s" run' % sys.executable)
+    log("已登记开机自启: %s" % sys.executable)
+    threading.Timer(2, webbrowser.open, ["http://127.0.0.1:%d" % UI_PORT]).start()
+    return run_forever()
+
+
+def win_remove():
+    import ctypes
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, "FlightBoard")
+    except OSError:
+        pass
+    subprocess.run(["taskkill", "/F", "/IM", os.path.basename(sys.executable), "/FI", "PID ne %d" % os.getpid()],
+                   capture_output=True, creationflags=0x08000000)  # CREATE_NO_WINDOW
+    ctypes.windll.user32.MessageBoxW(None, "已停止航班牌电脑端，并取消开机自启。", "航班牌", 0x40)
+    return 0
+
+
+def run_forever():
+    """Windows 没有 Mac 那样挂了自动拉起的后台服务: 自己兜住意外错误, 歇一会儿重来"""
+    while True:
+        try:
+            return run()
+        except Exception as e:
+            log("意外错误, 10 秒后重来: %r" % e)
+            time.sleep(10)
+
+
 def main():
-    cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
+    frozen = getattr(sys, "frozen", False)
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ("install" if frozen and WINDOWS else "run")
+    if cmd == "install" and WINDOWS:
+        return win_install()
+    if cmd == "remove" and WINDOWS:
+        return win_remove()
     if cmd in ("run", "once"):
-        return run(once=cmd == "once")
+        return run_forever() if cmd == "run" and frozen else run(once=cmd == "once")
     if cmd == "airport" and len(sys.argv) > 2:
         # 后台程序在跑(它占着串口)就交给它; 没在跑才自己开串口
         try:

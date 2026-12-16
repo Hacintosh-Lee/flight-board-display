@@ -1,0 +1,73 @@
+# 在 Windows 上把电脑端打包成 FlightBoard.exe, 并实际跑一遍确认能起来。
+# 手动触发(Actions 页面 Run workflow)或推 v* 标签时运行; 打好的压缩包在运行结果的 Artifacts 里。
+name: windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: python -m pip install pyserial pyinstaller
+
+      - name: 源码直接跑: 没插屏幕时应该说找不到
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $out = python flightboard_host/host.py status
+          $out
+          if ($out -notmatch "flightboard|航班牌") { throw "status 输出不对" }
+
+      - name: 打包 exe
+        run: >
+          pyinstaller --onefile --noconsole --name FlightBoard
+          --icon tools/app/AppIcon.ico
+          --add-data "flightboard_host/ui.html;."
+          --add-data "flightboard_host/airports.json;."
+          --add-data "flightboard_host/countries.json;."
+          flightboard_host/host.py
+
+      - name: 试跑 exe: 控制页面、机场表能打开, 日志正常
+        run: |
+          $dir = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\fb"
+          Copy-Item dist\FlightBoard.exe $dir
+          $p = Start-Process "$dir\FlightBoard.exe" -ArgumentList run -PassThru
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep 1
+            try { $s = Invoke-RestMethod http://127.0.0.1:8377/api/state; $ok = $true; break } catch {}
+          }
+          if (-not $ok) { Get-Content "$dir\FlightBoard.log" -ErrorAction SilentlyContinue; throw "控制页面没起来" }
+          $s | ConvertTo-Json
+          $html = (Invoke-WebRequest http://127.0.0.1:8377/ -UseBasicParsing).Content
+          if ($html.Length -lt 1000) { throw "页面不对" }
+          $apt = (Invoke-WebRequest http://127.0.0.1:8377/airports.json -UseBasicParsing).Content
+          if ($apt.Length -lt 100000) { throw "机场表不对" }
+          if (-not $s.zh) { throw "机场中文名没读出来(编码问题?)" }
+          Stop-Process $p.Id
+          Get-Content "$dir\FlightBoard.log" -Encoding utf8
+
+      - name: 打压缩包
+        run: |
+          $pkg = New-Item -ItemType Directory -Force "pkg\航班牌电脑端-Windows"
+          Copy-Item dist\FlightBoard.exe $pkg
+          Copy-Item tools\windows\卸载.bat $pkg
+          Compress-Archive -Path pkg\* -DestinationPath FlightBoard-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlightBoard-windows
+          path: FlightBoard-windows.zip

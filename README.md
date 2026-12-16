@@ -114,7 +114,7 @@ esptool.py --chip esp32c3 write_flash 0x0 flightboard_tft-merged.bin
 
 ---
 
-## 用法一：插着 Mac
+## 用法一：插着电脑（Mac / Windows）
 
 电脑端的推送程序负责取数、算时区、按所选语言准备地名，再通过 USB 推给屏幕。
 
@@ -129,6 +129,16 @@ bash tools/install_autostart.sh                # 或者装成开机自启(Launch
 ```bash
 bash tools/build_app.sh                        # 生成 ~/Applications/航班牌.app
 ```
+
+### 插着 Windows 电脑
+
+到 [Releases](../../releases) 下载 `FlightBoard-windows.zip`，解压到一个固定的位置（比如「文档」），把数据源密钥文件（`variflight_key.txt` 等，一行密钥）放进同一个文件夹，双击 `FlightBoard.exe`：
+
+- 它会登记成开机自启（当前用户，不用管理员），在后台运行，并打开控制页面 <http://127.0.0.1:8377>。
+- 没有窗口；日志在同文件夹的 `FlightBoard.log`。已经在运行时再双击，只会打开控制页面。
+- 不想用了：双击同文件夹的 `卸载.bat`，停止程序并取消开机自启。
+
+exe 由 GitHub Actions 在 Windows 上用 PyInstaller 打包（`.github/workflows/windows.yml`），也可以装好 Python 后直接 `python flightboard_host/host.py`。
 
 ## 用法二：只用 WiFi，不接电脑
 

@@ -23,3 +23,8 @@ assets/
 # 航司标志是各航司的商标: 想要的话自己跑 tools/make_logos.py 生成
 include/fb_logos.h
 include/fb_scr_logos.h
+
+# Windows 打包产物
+build/
+dist/
+*.spec
