@@ -12,6 +12,17 @@ import unicodedata
 import opencc
 
 _cc = opencc.OpenCC("t2s")
+_tw = opencc.OpenCC("s2twp")  # 繁体中文: 台湾用字和用词(数据 -> 資料)
+
+
+def trad(text):
+    """简体 -> 繁体。台北、台中按台湾习惯写"台"。GBK 里没有的繁体字(极少)就保留简体那个字, 屏幕总能显示"""
+    t = _tw.convert(text).replace("臺", "台")
+    try:
+        t.encode("gbk")
+        return t
+    except UnicodeEncodeError:
+        return "".join(c if c.encode("gbk", "ignore") else o for c, o in zip(t, text)) if len(t) == len(text) else text
 
 STRINGS = {
     "S_JICHANG": "机场",
@@ -402,25 +413,35 @@ def main():
     ]
     for k, v in STRINGS.items():
         lines.append(f"static const char {k}[] = {c_str(v)};  // {v}")
-    lines += ["", "// 三种语种: [0] 中文(GBK) [1] 英文 [2] 泰文(TIS-620)。用法: T(S_DEP)"]
+    lines += ["", "// 繁体版(S_xxx_T); 和简体一样的直接指过去。用法: Z(S_G_WELCOME)"]
+    for k, v in STRINGS.items():
+        t = trad(v)
+        lines.append(f"static const char {k}_T[] = {c_str(t)};  // {t}" if t != v else f"#define {k}_T {k}")
+    lines += ["", "// 四种语种: [0] 简体中文(GBK) [1] 英文 [2] 泰文(TIS-620) [3] 繁体中文(GBK)。用法: T(S_DEP)"]
     for k, (en, th) in TR.items():
         zh = k if k in STRINGS else c_str(en)
-        lines.append(f"static const char *const {k}_L[3] = {{{zh}, {c_bytes(en.encode())}, "
-                     f"{c_bytes(th.encode('tis-620'))}}};  // {en} / {th}")
-    lines += ["", "struct FbAirport { char iata[4]; const char *name; };",
+        zht = trad(STRINGS[k]) if k in STRINGS else en
+        lines.append(f"static const char *const {k}_L[4] = {{{zh}, {c_bytes(en.encode())}, "
+                     f"{c_bytes(th.encode('tis-620'))}, {c_str(zht)}}};  // {en} / {th} / {zht}")
+    lines += ["", "// name 简体, tname 繁体(和简体一样就是 nullptr)",
+              "struct FbAirport { char iata[4]; const char *name; const char *tname; };",
               "static const FbAirport FB_AIRPORTS[] = {"]
     for iata in sorted(seen):
-        lines.append(f'  {{"{iata}", {c_str(seen[iata])}}},  // {seen[iata]}')
+        t = trad(seen[iata])
+        if t == seen[iata]:
+            lines.append(f'  {{"{iata}", {c_str(seen[iata])}, nullptr}},  // {seen[iata]}')
+        else:
+            lines.append(f'  {{"{iata}", {c_str(seen[iata])}, {c_str(t)}}},  // {seen[iata]} {t}')
     lines += [
         "};",
         "",
-        "// 查不到返回 nullptr, 调用方退回英文城市名",
-        "static inline const char *fbCityGbk(const char *iata) {",
+        "// 查不到返回 nullptr, 调用方退回英文城市名。trad: 要繁体",
+        "static inline const char *fbCityGbk(const char *iata, bool trad = false) {",
         "  int lo = 0, hi = (int)(sizeof(FB_AIRPORTS) / sizeof(FB_AIRPORTS[0])) - 1;",
         "  while (lo <= hi) {",
         "    int mid = (lo + hi) / 2;",
         "    int c = strcmp(iata, FB_AIRPORTS[mid].iata);",
-        "    if (c == 0) return FB_AIRPORTS[mid].name;",
+        "    if (c == 0) return trad && FB_AIRPORTS[mid].tname ? FB_AIRPORTS[mid].tname : FB_AIRPORTS[mid].name;",
         "    if (c < 0) hi = mid - 1; else lo = mid + 1;",
         "  }",
         "  return nullptr;",

@@ -287,6 +287,8 @@ def main():
               ensure_ascii=False, separators=(",", ":"))
     print("国家: " + ", ".join("%s %d" % (t["zh"], len(g)) for t, g in groups))
     print("泰文名: %d 个机场" % sum(1 for a in out if a[8]))
+    import add_trad_names  # 繁体名(a[9] / zht)
+    add_trad_names.main()
     miss = sorted(set(zh) - seen)
     print("wrote %s: %d airports (大 %d / 中 %d / 小 %d), 有中文名 %d; 表里有但清单里没有的: %s" % (
         os.path.normpath(path), len(out), *(sum(1 for a in out if a[6] == k) for k in (0, 1, 2)),

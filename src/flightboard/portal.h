@@ -63,7 +63,7 @@ details{margin-top:20px}summary{color:var(--mute);font-size:13px;cursor:pointer}
 <label id=lw></label><select id=ssid></select>
 <label id=lp></label><input id=pass type=password autocomplete=off>
 <label id=la></label><input id=apt maxlength=3 autocapitalize=characters autocomplete=off><div class=nm id=nm></div>
-<label id=ll></label><div class=seg id=lang><button data-v=0>中文</button><button data-v=1>EN</button><button data-v=2>ไทย</button></div>
+<label id=ll></label><div class=seg id=lang><button data-v=0>中文</button><button data-v=1>EN</button><button data-v=2>ไทย</button><button data-v=3>繁體</button></div>
 <details id=kd><summary id=lk></summary><div class=seg id=src style="margin-top:12px"><button data-v=0>AirLabs</button><button data-v=1>aviationstack</button><button data-v=2 id=vfb>飞常准</button></div>
 <label id=lkn></label><input id=key type=password autocomplete=off><div class=nm id=kq></div></details>
 <button class=go id=go></button><div class=msg id=msg></div>
@@ -71,7 +71,9 @@ details{margin-top:20px}summary{color:var(--mute);font-size:13px;cursor:pointer}
 const TX=[
 {t:'航班牌',w:'WiFi',p:'密码',a:'机场三字码',l:'屏幕语言',k:'数据源',go:'保存',ok:'已连接 ',no:'未连接 WiFi',sc:'正在扫描…',bad:'找不到这个机场',sv:'已保存，正在连接…',done:'已连接，屏幕马上会更新',fail:'没连上，检查一下密码',kh:'已填写，留空不改',kn:'到 %s 免费申请',q:['免费档每月 1000 次，约 2 小时更新一次','免费档每月 100 次，约 16 小时更新一次','填 MCP Key，约 30 分钟更新一次']},
 {t:'Flight Board',w:'WiFi',p:'Password',a:'Airport code',l:'Screen language',k:'Data source',go:'Save',ok:'Connected ',no:'WiFi not connected',sc:'Scanning…',bad:'Unknown airport',sv:'Saved, connecting…',done:'Connected, the screen will update shortly',fail:'Could not connect, check the password',kh:'Set, leave blank to keep',kn:'Free at %s',q:['Free plan: 1000 calls/month, updates about every 2 hours','Free plan: 100 calls/month, updates about every 16 hours','Use the MCP Key, updates about every 30 minutes']},
-{t:'ป้ายเที่ยวบิน',w:'WiFi',p:'รหัสผ่าน',a:'รหัสสนามบิน',l:'ภาษาหน้าจอ',k:'แหล่งข้อมูล',go:'บันทึก',ok:'เชื่อมต่อแล้ว ',no:'ยังไม่ได้เชื่อมต่อ WiFi',sc:'กำลังสแกน…',bad:'ไม่พบสนามบินนี้',sv:'บันทึกแล้ว กำลังเชื่อมต่อ…',done:'เชื่อมต่อแล้ว หน้าจอจะอัปเดตเร็วๆ นี้',fail:'เชื่อมต่อไม่ได้ ตรวจสอบรหัสผ่าน',kh:'ตั้งไว้แล้ว เว้นว่างเพื่อใช้ค่าเดิม',kn:'สมัครฟรีที่ %s',q:['แพ็กฟรี 1000 ครั้ง/เดือน อัปเดตประมาณทุก 2 ชั่วโมง','แพ็กฟรี 100 ครั้ง/เดือน อัปเดตประมาณทุก 16 ชั่วโมง','ใช้ MCP Key อัปเดตประมาณทุก 30 นาที']}];
+{t:'ป้ายเที่ยวบิน',w:'WiFi',p:'รหัสผ่าน',a:'รหัสสนามบิน',l:'ภาษาหน้าจอ',k:'แหล่งข้อมูล',go:'บันทึก',ok:'เชื่อมต่อแล้ว ',no:'ยังไม่ได้เชื่อมต่อ WiFi',sc:'กำลังสแกน…',bad:'ไม่พบสนามบินนี้',sv:'บันทึกแล้ว กำลังเชื่อมต่อ…',done:'เชื่อมต่อแล้ว หน้าจอจะอัปเดตเร็วๆ นี้',fail:'เชื่อมต่อไม่ได้ ตรวจสอบรหัสผ่าน',kh:'ตั้งไว้แล้ว เว้นว่างเพื่อใช้ค่าเดิม',kn:'สมัครฟรีที่ %s',q:['แพ็กฟรี 1000 ครั้ง/เดือน อัปเดตประมาณทุก 2 ชั่วโมง','แพ็กฟรี 100 ครั้ง/เดือน อัปเดตประมาณทุก 16 ชั่วโมง','ใช้ MCP Key อัปเดตประมาณทุก 30 นาที']},
+{t:'航班牌',w:'WiFi',p:'密碼',a:'機場三字碼',l:'螢幕語言',k:'資料來源',go:'儲存',ok:'已連線 ',no:'未連線 WiFi',sc:'正在掃描…',bad:'找不到這個機場',sv:'已儲存，正在連線…',done:'已連線，螢幕馬上會更新',fail:'沒連上，檢查一下密碼',kh:'已填寫，留空不改',kn:'到 %s 免費申請',q:['免費檔每月 1000 次，約 2 小時更新一次','免費檔每月 100 次，約 16 小時更新一次','填 MCP Key，約 30 分鐘更新一次']}
+];
 const SRC=['airlabs.co','aviationstack.com','cmcp.variflight.com'];
 const $=i=>document.getElementById(i);let S={},L=0,X=TX[0],P=0;
 // 机场时区现在比 UTC 快多少分钟(含夏令时): 板子从 aviationstack 记下时区名, 手机这边算; 没有就用手机自己的
@@ -80,7 +82,7 @@ return Math.round((Date.UTC(g('year'),g('month')-1,g('day'),g('hour'),g('minute'
 async function j(u,o){return (await fetch(u,o)).json()}
 function paint(){X=TX[L];$('t').textContent=X.t;$('lw').textContent=X.w;$('lp').textContent=X.p;$('la').textContent=X.a;
 $('ll').textContent=X.l;$('lk').textContent=X.k;$('go').textContent=X.go;
-$('lkn').textContent=['AirLabs API key','aviationstack API key','飞常准 MCP Key'][P];$('vfb').textContent=L?'VariFlight':'飞常准';$('key').placeholder=(S.keys||[])[P]?X.kh:X.kn.replace('%s',SRC[P]);$('kq').textContent=X.q[P];
+$('lkn').textContent=['AirLabs API key','aviationstack API key','飞常准 MCP Key'][P];$('vfb').textContent=L==1||L==2?'VariFlight':L==3?'飛常準':'飞常准';$('key').placeholder=(S.keys||[])[P]?X.kh:X.kn.replace('%s',SRC[P]);$('kq').textContent=X.q[P];
 document.querySelectorAll('#lang button').forEach(b=>b.classList.toggle('on',+b.dataset.v==L));
 document.querySelectorAll('#src button').forEach(b=>b.classList.toggle('on',+b.dataset.v==P));status();name()}
 function status(){$('st').className='st'+(S.conn?' ok':'');$('sx').textContent=S.conn?X.ok+S.ssid+'  '+S.ip:X.no}
@@ -164,7 +166,7 @@ static void webSave() {
   }
   String lang = web.arg("lang");
   if (lang.length()) {
-    uint8_t v = (uint8_t)constrain(lang.toInt(), 0, 2);
+    uint8_t v = (uint8_t)constrain(lang.toInt(), 0, 3);
     if (v != nameLang) {
       nameLang = v;
       prefs.putUChar("lang", v);

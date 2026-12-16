@@ -195,9 +195,12 @@ static bool apOn = false;      // 设置热点开着
 static char apName[24] = "FlightBoard";
 static char airport[4] = DEFAULT_AIRPORT;
 static char aptName[21] = "";
-static uint8_t nameLang = 0;   // 屏幕语种: 0 中文 / 1 英文 / 2 泰文(只有 TFT 彩屏能显示); 电脑端 $C 设置, 存 flash
+static uint8_t nameLang = 0;   // 屏幕语种: 0 简体中文 / 1 英文 / 2 泰文(只有 TFT 彩屏能显示) / 3 繁体中文; 电脑端 $C 设置, 存 flash
 // 界面文字按语种取: T(S_DEP) -> 出发 / Departures / ขาออก
 #define LANGI (nameLang)
+#define ZH_TRAD (nameLang == 3)
+#define IS_ZH (nameLang == 0 || nameLang == 3)  // 简体或繁体: 地名用中文
+#define Z(k) (ZH_TRAD ? k##_T : k)  // 只有中文的文字(登机口牌), 繁体模式换繁体
 #define T(k) (k##_L[LANGI])  // 机场表里没有中文名的机场: 电脑端给的英文城市名, 顶栏上用
 static bool ntpStarted = false;
 static uint32_t lastUsbMs = 0, nextFetchMs = 0;
@@ -596,7 +599,7 @@ static void drawHeader(int kind) {
   s += txt(16, 10, 8, label, C_INK);
   s += cmd("SBC(%d);", C_HDR);
   int x = bw + 8;
-  const char *city = LANGI == 0 ? fbCityGbk(airport) : nullptr;
+  const char *city = IS_ZH ? fbCityGbk(airport, ZH_TRAD) : nullptr;
   char nm[24];
   if (!city) {
     const char *pl = fbPlace(airport, LANGI ? LANGI : 1);
@@ -753,7 +756,7 @@ static String rowCmd(int row, int kind, const Flight *f) {
     s += txt(16, X_TIME, ty, t, gone ? C_DIM : C_WHITE);
     s += txt(16, X_FLIGHT, ty, f->fn, gone ? C_DIM : C_AMBER);
 
-    const char *city = nameLang ? nullptr : fbCityGbk(f->iata);
+    const char *city = IS_ZH ? fbCityGbk(f->iata, ZH_TRAD) : nullptr;
     char en[21];
     if (!city) {
       // 英文/泰文地名查板子自己的表(脱离电脑也有), 表里没有才用数据源给的
@@ -1003,7 +1006,7 @@ static void drawGate() {
     s += txt(16, 12, 84, S_NOFLIGHT, C_SOFT);
     s += txt(16, 12, 106, "No flights", C_DIM);
   } else {
-    const char *zh = fbCityGbk(f->iata);
+    const char *zh = fbCityGbk(f->iata, ZH_TRAD);
     enPlace(f->iata, f->city, en, sizeof(en));
     int room = G_BOX_X - 12 - 8;
     if (zh && bigW(zh) <= room) {
@@ -1047,7 +1050,7 @@ static void drawGate() {
     s += gateLogo(56, y + 5, nx->fn, 1);
     s += cmd("SBC(%d);", C_ROW_A);
     s += txt(16, 84, y + 5, nx->fn, C_AMBER);
-    const char *zh = fbCityGbk(nx->iata);
+    const char *zh = fbCityGbk(nx->iata, ZH_TRAD);
     if (!zh) { enPlace(nx->iata, nx->city, en, sizeof(en)); zh = en; }
     s += txt(textW(16, zh) <= 140 ? 16 : 12, 158, y + 5, zh, C_WHITE);
     hhmm(nx->est ? nx->est : nx->sched, t);
@@ -1058,8 +1061,8 @@ static void drawGate() {
   // 底栏: 欢迎语 + 时钟
   s = cmd("BOXF(0,%d,319,239,%d);SBC(%d);", G_FOOT_Y, C_HDR, C_HDR);
   {
-    const char *zh = fbCityGbk(airport);
-    String w = zh ? String(zh) + S_JICHANG + S_G_WELCOME : String(S_G_WELCOME);
+    const char *zh = fbCityGbk(airport, ZH_TRAD);
+    String w = zh ? String(zh) + Z(S_JICHANG) + Z(S_G_WELCOME) : String(Z(S_G_WELCOME));
     s += txt(16, 10, G_FOOT_Y + 5, w.c_str(), C_WHITE);
     enPlace(airport, aptName, en, sizeof(en));
     String e = String("Welcome to ") + en;
@@ -2508,7 +2511,7 @@ static void handleLine(char *line) {
 #else
     const int tftScreen = 0;
 #endif
-    Serial.printf("$ID,flightboard,2,wifi=%d,ip=%s,dep=%d,arr=%d,key=%d,apt=%s,tft=%d,al=%d,ap=%d,th=1,src=%d,av=%d,vf=%d\n",
+    Serial.printf("$ID,flightboard,2,wifi=%d,ip=%s,dep=%d,arr=%d,key=%d,apt=%s,tft=%d,al=%d,ap=%d,th=1,zht=1,src=%d,av=%d,vf=%d\n",
                   wifiSsid.length() ? (WiFi.status() == WL_CONNECTED ? 2 : 1) : 0,
                   WiFi.localIP().toString().c_str(), boards[0].n, boards[1].n,
                   curKey().length() ? 1 : 0, airport, tftScreen, alKey.length() ? 1 : 0, apOn ? 1 : 0, srcSel,
@@ -2560,7 +2563,7 @@ static void handleLine(char *line) {
   } else if (c == 'A') {
     if (p) setAirport(p);
   } else if (c == 'C') {
-    uint8_t v = (uint8_t)constrain(atoi(p ? p : "0"), 0, 2);
+    uint8_t v = (uint8_t)constrain(atoi(p ? p : "0"), 0, 3);
     if (v != nameLang) {
       nameLang = v;
       prefs.putUChar("lang", v);

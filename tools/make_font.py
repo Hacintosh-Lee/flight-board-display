@@ -31,8 +31,11 @@ def used_text():
     """fb_gbk.h 里界面文字(S_xxx)和机场中文名两种行的行尾注释, 拼起来就是固件会显示的全部中文"""
     out = []
     for ln in open(GBK_H, encoding="utf-8"):
-        m = re.match(r'(?:static const char S_\w+\[\] = .*;|  \{"\w{3}", ".*"\},)  // (.*)$', ln.rstrip("\n"))
+        m = re.match(r'(?:static const char S_\w+\[\] = .*;|  \{"\w{3}", ".*\},)  // (.*)$', ln.rstrip("\n"))
         if m:
+            out.append(m.group(1))
+        m = re.match(r'static const char \*const S_\w+_L\[4\] = .*;  // .* / (.*)$', ln.rstrip("\n"))
+        if m:  # 四语种表行尾的最后一段是繁体
             out.append(m.group(1))
     return "".join(out)
 
