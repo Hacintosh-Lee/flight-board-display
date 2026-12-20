@@ -16,6 +16,8 @@ static void apStart() {
   if (apOn) return;
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(apName);
+  // Super Mini 的陶瓷天线满功率时发不出去, 热点谁都搜不到; 和连路由器时一样降到 8.5 dBm
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
   dnsSrv.start(53, "*", WiFi.softAPIP());  // 所有域名都指向自己, 手机才会弹出设置页
   // 热点开着时, 后台自动重连会不停换信道扫描, 手机那边会掉线; 改成没人连热点时才定时试一次
   WiFi.setAutoReconnect(false);
@@ -251,6 +253,13 @@ static void portalBegin() {
 static void portalTask() {
   web.handleClient();
   if (apOn) dnsSrv.processNextRequest();
+
+  // 射频每次重新启动(开热点、扫描、重连)都会被系统恢复成满功率, 每秒看一眼, 高了就压回 8.5 dBm
+  static uint32_t pwrMs = 0;
+  if (millis() - pwrMs > 1000) {
+    pwrMs = millis();
+    if (WiFi.getMode() != WIFI_OFF && WiFi.getTxPower() > WIFI_POWER_8_5dBm) WiFi.setTxPower(WIFI_POWER_8_5dBm);
+  }
 
   if (applyWifiAt && (int32_t)(millis() - applyWifiAt) >= 0) {
     applyWifiAt = 0;
