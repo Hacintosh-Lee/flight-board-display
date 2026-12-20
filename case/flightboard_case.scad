@@ -2,7 +2,7 @@
 //
 // 两个零件, 都不用支撑:
 //   part = "shell" 前壳(正面朝下打印): 正面边框 + 四周侧壁 + 顶上两根挂柱
-//   part = "lid"   后盖(平放打印): 带一圈卡边, 塞进前壳后面
+//   part = "lid"   后盖(平放打印): 带一圈卡边, 塞进前壳后面; 四个悬臂卡扣扣进前壳内壁的卡槽
 //   part = "both"  装好的样子(只看效果)
 // 命令行导出: openscad -D 'part="shell"' -o shell.stl flightboard_case.scad
 //
@@ -38,6 +38,27 @@ lid_t   = 1.6;      // 后盖板厚
 lip_h   = 3.0;      // 卡边伸进去的深度
 lip_t   = 1.6;      // 卡边厚
 lid_fit = 0.2;      // 卡边和侧壁之间的间隙(太松就改小, 太紧改大)
+
+// ---------- 卡扣(后盖上的悬臂 + 前壳内壁的盲槽, 外面看不见) ----------
+// 悬臂从后盖内侧往前伸, 端头一个倒钩: 前面 28° 斜面导入, 后面直角卡住, 扣上就拔不出来(一次性)。
+// 直角卡面在两件上都只是 0.45~0.65 mm 的小悬空/小桥, 不用支撑。
+snap      = true;   // false = 回到原来的纯卡边版本(要胶水)
+permanent = true;   // true = 直角卡面, 扣死; false = 45° 卡面, 用力能拔开
+barb_land = 0.4;    // 倒钩顶上一小段平台(直角卡面时加厚倒钩)
+clip_w    = 7;      // 悬臂宽
+clip_t    = 1.2;    // 悬臂厚(往里弯的方向)
+clip_tip  = 5.0;    // 悬臂端头离正面多远(要在屏幕定位框 4.4 之后)
+barb_h    = 0.65;   // 倒钩高出悬臂外表面多少; 实际卡进去 barb_h - lid_fit = 0.45
+barb_ramp = 1.2;    // 导入斜面长度
+groove_clr = 0.2;   // 卡槽比倒钩深出来的间隙(扣上后悬臂回到不受力的状态)
+catch_clr  = 0.1;   // 卡住那一面的间隙
+clip_slot  = 0.6;   // 悬臂两边和卡边之间的缝, 让悬臂能单独弯
+// 位置: [墙, 沿墙中心位置(比例)]。
+// 左边: USB-C 开口在 z 7~19.5, 排线从屏幕左边中间(z 16~40)弯到后面, 所以左边的卡扣放在排线上方 z≈46;
+// 底边: 左半是 ESP32 的定位槽(到 x≈27)。左下角(USB-C 旁边)那个卡扣把定位槽的下挡边切掉一段,
+//       悬臂顶面比板子下边低约 0.9 mm, 碰不到板子; 另外两个放在定位槽右边
+clips = [["top", 0.3], ["top", 0.7], ["bottom", 0.11], ["bottom", 0.46], ["bottom", 0.78],
+         ["right", 0.5], ["left", 0.82]];
 
 // ---------- ESP32 (贴在后盖内侧) 和 USB-C 开孔 ----------
 // ESP32-C3 Super Mini 平贴在后盖里面, USB-C 朝左; 后盖上有一圈定位槽。USB-C 开孔的位置由板子位置算出来。
@@ -93,6 +114,38 @@ module usb_hole(extra = 0) {
   translate([x, usb_cy - usb_open_h / 2, usb_cz - usb_open_w / 2]) cube([wall + 2 + extra, usb_open_h + 5, usb_open_w]);
 }
 
+// ---------- 卡扣 ----------
+// 局部坐标: X = 墙的法向(往墙里为正, 0 = 内壁面), Y = 前后(同整体), Z = 沿墙方向(居中)
+module on_wall(w, f) {
+  uc = (w == "right" || w == "left" ? outer_h : outer_w) * f;
+  if (w == "bottom")     multmatrix([[0,0,1,uc],[0,1,0,0],[-1,0,0,wall],[0,0,0,1]]) children();
+  else if (w == "top")   multmatrix([[0,0,1,uc],[0,1,0,0],[1,0,0,outer_h - wall],[0,0,0,1]]) children();
+  else if (w == "right") multmatrix([[1,0,0,outer_w - wall],[0,1,0,0],[0,0,1,uc],[0,0,0,1]]) children();
+  else if (w == "left")  multmatrix([[-1,0,0,wall],[0,1,0,0],[0,0,1,uc],[0,0,0,1]]) children();
+}
+g_ = lid_fit;
+catch_y = function(n) permanent ? clip_tip + barb_ramp + barb_land + catch_clr              // 直角卡面
+                                : clip_tip + barb_ramp + catch_clr - (n - (barb_h - g_));   // 45° 卡面
+module clip_arm() {
+  linear_extrude(clip_w, center = true) polygon([
+    [-g_ - clip_t, clip_tip], [-g_, clip_tip],
+    [-g_ + barb_h, clip_tip + barb_ramp],                   // 导入斜面
+    each (permanent
+      ? [[-g_ + barb_h, clip_tip + barb_ramp + barb_land], [-g_, clip_tip + barb_ramp + barb_land]]  // 直角卡面
+      : [[-g_, clip_tip + barb_ramp + barb_h]]),            // 45° 卡面
+    [-g_, depth + 0.01], [-g_ - clip_t, depth + 0.01]]);
+}
+module clip_slot_cut() {
+  // 卡边在悬臂这一段切开, 两边留缝
+  translate([-g_ - lip_t - 0.5, depth - lip_h - 1, -clip_w / 2 - clip_slot])
+    cube([lip_t + 1, lip_h + 1, clip_w + 2 * clip_slot]);
+}
+module clip_groove() {
+  d = barb_h - g_ + groove_clr;
+  linear_extrude(clip_w + 0.6, center = true) polygon([
+    [-0.5, clip_tip - 0.3], [d, clip_tip - 0.3], [d, catch_y(d)], [-0.5, catch_y(-0.5)]]);
+}
+
 module shell() {
   difference() {
     union() {
@@ -114,6 +167,7 @@ module shell() {
       translate([0, 0.6, 0]) cube([ow, 0.01, oh]);
     }
     usb_hole();
+    if (snap) for (c = clips) on_wall(c[0], c[1]) clip_groove();
   }
   // 屏幕定位框: 贴着正面板背面, 把屏幕框在开口后面; 排线那一侧留缺口
   rib = 1.2;
@@ -140,7 +194,10 @@ module esp_guide() {
 }
 
 module lid() {
-  esp_guide();
+  difference() {
+    esp_guide();
+    if (snap) for (c = clips) on_wall(c[0], c[1]) clip_slot_cut();   // 拐角卡扣那段让开
+  }
   // 后盖: 外板 + 伸进内腔的一圈卡边(在装好的位置画)
   difference() {
     union() {
@@ -156,13 +213,16 @@ module lid() {
     // 卡边在板子那一段整段让开, 板子的 USB 头才能顶到侧壁
     ex = usb_side == "left" ? wall - 0.5 : outer_w - wall - lid_fit - lip_t - 1;
     translate([ex, depth - lip_h - 1, esp_z0 - 1]) cube([lid_fit + lip_t + 1.5, lip_h + 1.01, esp_w + 2 * esp_gap + 2]);
-    // 底边一个撬口, 指甲伸进去就能把后盖拔出来
-    translate([outer_w / 2 - 6, depth + lid_t - 1, -1]) cube([12, 2, 2.2]);
+    // 底边一个撬口, 指甲伸进去就能把后盖拔出来(扣死版不需要)
+    if (!permanent) translate([outer_w / 2 - 6, depth + lid_t - 1, -1]) cube([12, 2, 2.2]);
+    if (snap) for (c = clips) on_wall(c[0], c[1]) clip_slot_cut();
   }
+  if (snap) for (c = clips) on_wall(c[0], c[1]) clip_arm();
 }
 
 if (part == "shell") rotate([90, 0, 0]) shell();                                   // 正面朝下
 else if (part == "lid") translate([0, 0, depth + lid_t]) rotate([-90, 0, 0]) lid(); // 外表面朝下
+else if (part == "clash") intersection() { shell(); lid(); }   // 检查穿模: 应该是空的
 else {
   color("#2b2f36") shell();
   color("#3a3f48") lid();

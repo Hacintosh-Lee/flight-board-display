@@ -50,11 +50,16 @@
 
 ### 外壳
 
-`case/` 里是一个站牌造型的 3D 打印外壳（OpenSCAD 源文件 + 导出的 STL）：正面开口留一圈黑边，顶上两根 T 形挂柱可以粘在显示器下沿，ESP32 贴在后盖内侧，USB-C 从侧面开孔接出。屏幕尺寸等参数都在 `flightboard_case.scad` 开头，改完重新导出即可：
+`case/` 里是一个站牌造型的 3D 打印外壳（OpenSCAD 源文件 + 导出的 STL）：正面开口留一圈黑边，顶上两根 T 形挂柱可以粘在显示器下沿，ESP32 贴在后盖内侧，USB-C 从侧面开孔接出。
+
+- **卡扣版**（推荐）：`shell_snap.stl` + `lid_snap.stl`。后盖内侧 7 个悬臂卡扣扣进前壳内壁的暗槽，不用胶水，外面看不到卡扣；两件都不用加支撑。扣上后不容易拆开。
+- **胶水版**：`shell.stl` + `lid.stl`，前壳和后盖靠胶水固定。
+
+屏幕尺寸、卡扣松紧（`barb_h`，太松调大、太紧调小）等参数都在 `flightboard_case.scad` 开头，改完重新导出即可（`snap = false` 导出的是胶水版）：
 
 ```bash
-openscad -D 'part="shell"' -o shell.stl case/flightboard_case.scad
-openscad -D 'part="lid"'   -o lid.stl   case/flightboard_case.scad
+openscad -D 'part="shell"' -o shell_snap.stl case/flightboard_case.scad
+openscad -D 'part="lid"'   -o lid_snap.stl   case/flightboard_case.scad
 ```
 
 ---
