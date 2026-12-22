@@ -61,6 +61,7 @@ STRINGS = {
     "S_W_NOKEY2": "在设置页面里填写",
     "S_W_NET": "网络不通 正在重试",
     "S_W_HTTP": "数据源暂时出错 稍后重试",
+    "S_W_HTTP2": "(可能是API额度用完 建议查看API后台)",
     "S_W_NOFL": "暂时没有航班",
     "S_W_TAP": "点一下屏幕进入设置",
     "S_W_TAP_APT": "点一下屏幕可以更换机场",
@@ -108,7 +109,7 @@ PEK 北京|PKX 北京大兴|TSN 天津|SJW 石家庄|TYN 太原|HET 呼和浩特
 SHE 沈阳|DLC 大连|CGQ 长春|HRB 哈尔滨|YNJ 延吉|MDG 牡丹江|JMU 佳木斯
 SHA 上海虹桥|PVG 上海浦东|NKG 南京|WUX 无锡|CZX 常州|NTG 南通|XUZ 徐州|YNZ 盐城|LYG 连云港|YTY 扬州
 HGH 杭州|NGB 宁波|WNZ 温州|YIW 义乌|HSN 舟山|JUZ 衢州|HYN 台州
-HFE 合肥|TXN 黄山|FOC 福州|XMN 厦门|JJN 泉州|WUS 武夷山|KHN 南昌|KOW 赣州|JDZ 景德镇
+HFE 合肥|TXN 黄山|FOC 福州|XMN 厦门|JJN 泉州|WUS 武夷山|KHN 南昌|KOW 赣州|JRJ 瑞金|JDZ 景德镇
 TNA 济南|TAO 青岛|YNT 烟台|WEH 威海|LYI 临沂|JNG 济宁
 CGO 郑州|LYA 洛阳|WUH 武汉|YIH 宜昌|XFN 襄阳|ENH 恩施|CSX 长沙|DYG 张家界|HNY 衡阳
 CAN 广州|SZX 深圳|ZUH 珠海|SWA 揭阳|ZHA 湛江|HUZ 惠州|FUO 佛山
@@ -294,9 +295,40 @@ TR = {
     "S_W_NOKEY2": ("Add it on the setup page", "ใส่ในหน้าตั้งค่า"),
     "S_W_NET": ("No network, retrying", "ไม่มีเครือข่าย กำลังลองใหม่"),
     "S_W_HTTP": ("Source error, retrying", "แหล่งข้อมูลขัดข้อง กำลังลองใหม่"),
+    "S_W_HTTP2": ("(API quota used up? Check account)", "(โควตา API อาจหมด โปรดตรวจสอบบัญชี)"),
     "S_W_NOFL": ("No flights right now", "ยังไม่มีเที่ยวบิน"),
     "S_W_TAP": ("Tap screen for settings", "แตะหน้าจอเพื่อตั้งค่า"),
     "S_W_TAP_APT": ("Tap screen to change airport", "แตะหน้าจอเพื่อเปลี่ยนสนามบิน"),
+}
+
+
+# 日文界面文字(只有彩屏固件有)。假名和日本汉字 GBK 里都有, 和中文一样按 GBK 存、用同一个字库。
+JA = {
+    "S_JICHANG": "空港", "S_DEP": "出発", "S_ARR": "到着",
+    "S_C_TIME": "時刻", "S_C_FLIGHT": "便名", "S_C_DEST": "行先", "S_C_ORIG": "出発地", "S_C_STATUS": "状況",
+    "S_ST_SCHED": "定刻", "S_ST_BOARD": "搭乗中", "S_ST_DEPARTED": "出発済", "S_ST_ARRIVED": "到着済",
+    "S_ST_DELAY": "遅延", "S_ST_EST": "見込", "S_ST_CANCEL": "欠航", "S_ST_UNKNOWN": "--",
+    "S_UPDATED": "更新", "S_STALE": "更新遅れ",
+    "S_WK0": "日曜", "S_WK1": "月曜", "S_WK2": "火曜", "S_WK3": "水曜", "S_WK4": "木曜", "S_WK5": "金曜", "S_WK6": "土曜",
+    "S_NOFLIGHT": "フライトなし",
+    "S_W_NOWIFI": "WiFi が未設定です",
+    "S_W_CONN": "WiFi に接続中",
+    "S_W_FETCH": "フライト情報を取得中",
+    "S_W_QUOTA": "利用上限に達しました",
+    "S_W_QUOTA2": "しばらくすると自動で再開します",
+    "S_W_AP": "スマホをこの WiFi に接続",
+    "S_W_AP2": "192.168.4.1 を開く",
+    "S_W_NOKEY": "API キーが未設定です",
+    "S_W_NOKEY2": "設定ページで入力してください",
+    "S_W_NET": "ネット接続なし 再試行中",
+    "S_W_HTTP": "データ取得エラー 再試行中",
+    "S_W_HTTP2": "(API上限の可能性 管理画面を確認)",
+    "S_W_NOFL": "現在フライトはありません",
+    "S_W_TAP": "画面をタップして設定",
+    "S_W_TAP_APT": "画面をタップして空港を変更",
+    # 登机口版
+    "S_G_EST": "出発見込", "S_G_SCHED": "出発予定", "S_G_DELAY": "遅延", "S_G_BOARD": "搭乗中", "S_G_CANCEL": "欠航",
+    "S_G_NEXT": "次の便", "S_G_WELCOME": "へようこそ",
 }
 
 
@@ -342,6 +374,27 @@ def names_table():
                    f'{c_bytes(thb) if thb else "nullptr"}}},')
     out += [
         "};",
+        "",
+        "#ifdef DISPLAY_TFT",
+        "// 日文地名(GBK), 按三字码排序。只有彩屏固件带; 没有日文名的机场显示英文",
+        "struct FbJa { char iata[4]; const char *ja; };",
+        "static const FbJa FB_JA[] = {"]
+    for r in sorted(rows, key=lambda r: r[0]):
+        if len(r) > 10 and r[10]:
+            out.append(f'  {{"{r[0]}", {c_str(r[10])}}},  // {r[10]}')
+    out += [
+        "};",
+        "static inline const char *fbCityJa(const char *iata) {",
+        "  int lo = 0, hi = (int)(sizeof(FB_JA) / sizeof(FB_JA[0])) - 1;",
+        "  while (lo <= hi) {",
+        "    int mid = (lo + hi) / 2;",
+        "    int c = strcmp(iata, FB_JA[mid].iata);",
+        "    if (c == 0) return FB_JA[mid].ja;",
+        "    if (c < 0) hi = mid - 1; else lo = mid + 1;",
+        "  }",
+        "  return nullptr;",
+        "}",
+        "#endif",
         "",
         "// lang: 1 英文 / 2 泰文(没有泰文名就给英文)。查不到返回 nullptr",
         "static inline const char *fbPlace(const char *iata, int lang) {",
@@ -417,12 +470,16 @@ def main():
     for k, v in STRINGS.items():
         t = trad(v)
         lines.append(f"static const char {k}_T[] = {c_str(t)};  // {t}" if t != v else f"#define {k}_T {k}")
-    lines += ["", "// 四种语种: [0] 简体中文(GBK) [1] 英文 [2] 泰文(TIS-620) [3] 繁体中文(GBK)。用法: T(S_DEP)"]
+    lines += ["", "// 日文版(S_xxx_J), 登机口版的 Z() 用"]
+    for k in STRINGS:
+        if k in JA and (k not in TR or k == "S_NOFLIGHT"):
+            lines.append(f"static const char {k}_J[] = {c_str(JA[k])};  // {JA[k]}")
+    lines += ["", "// 五种语种: [0] 简体中文(GBK) [1] 英文 [2] 泰文(TIS-620) [3] 繁体中文(GBK) [4] 日文(GBK)。用法: T(S_DEP)"]
     for k, (en, th) in TR.items():
         zh = k if k in STRINGS else c_str(en)
         zht = trad(STRINGS[k]) if k in STRINGS else en
-        lines.append(f"static const char *const {k}_L[4] = {{{zh}, {c_bytes(en.encode())}, "
-                     f"{c_bytes(th.encode('tis-620'))}, {c_str(zht)}}};  // {en} / {th} / {zht}")
+        lines.append(f"static const char *const {k}_L[5] = {{{zh}, {c_bytes(en.encode())}, "
+                     f"{c_bytes(th.encode('tis-620'))}, {c_str(zht)}, {c_str(JA[k])}}};  // {en} / {th} / {zht} / {JA[k]}")
     lines += ["", "// name 简体, tname 繁体(和简体一样就是 nullptr)",
               "struct FbAirport { char iata[4]; const char *name; const char *tname; };",
               "static const FbAirport FB_AIRPORTS[] = {"]

@@ -1,0 +1,5 @@
+# 登机口版: 多带一份 32 号汉字, 3MB 放不下, 把没用到的 spiffs/coredump 并给程序。nvs/otadata 位置和 huge_app 一样
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x3F0000,

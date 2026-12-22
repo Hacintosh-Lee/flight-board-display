@@ -76,7 +76,7 @@
 <main>
   <header>
     <h1 id="name">&nbsp;</h1>
-    <div class="seg" id="lang"><button data-lang="zh">中</button><button data-lang="en">EN</button><button data-lang="th">ไทย</button><button data-lang="zht">繁</button></div>
+    <div class="seg" id="lang"><button data-lang="zh">中</button><button data-lang="en">EN</button><button data-lang="th">ไทย</button><button data-lang="zht">繁</button><button data-lang="ja">日</button></div>
   </header>
   <div id="status"></div>
   <div class="bar">
@@ -90,7 +90,7 @@
 </main>
 <script>
 // 一个页面, 一件事: 选机场。右上角切语种: 屏幕和这个页面一起换。
-// 接口: GET /api/state 读状态, POST /api/airport {"code":"MEL"} 换机场, POST /api/lang {"lang":"zh|en|th|zht"} 换语种,
+// 接口: GET /api/state 读状态, POST /api/airport {"code":"MEL"} 换机场, POST /api/lang {"lang":"zh|en|th|zht|ja"} 换语种,
 //       POST /api/provider {"provider":"airlabs|aviationstack|variflight"} 换数据源(底下一行)。
 const $ = id => document.getElementById(id);
 const COMMON = ["CAN","PEK","PVG","SZX","CTU","XIY","HKG","NRT","ICN","SIN","BKK","SYD","MEL","DXB","LHR","CDG","FRA","JFK","LAX"];
@@ -103,8 +103,10 @@ const TEXT = {
        error: "ไม่ได้รับข้อมูลเที่ยวบิน", ok: (d, a, t) => `ขาออก ${d} · ขาเข้า ${a} · อัปเดต ${t}`},
   zht: {src: "資料來源", search: "搜尋機場", common: "常用", loading: "正在取得航班…", offline: "螢幕未連線", down: "背景程式沒有執行",
         error: "沒有取到航班", ok: (d, a, t) => `${d} 出發 · ${a} 抵達 · ${t} 更新`},
+  ja: {src: "データソース", search: "空港を検索", common: "人気", loading: "フライト情報を取得中…", offline: "画面が接続されていません", down: "バックグラウンドが動いていません",
+       error: "フライト情報を取得できません", ok: (d, a, t) => `出発 ${d} · 到着 ${a} · ${t} 更新`},
 };
-let airports = [];        // 每项 [三字码, 城市, 机场名, 国家码, 国家中文, 中文名, 规模, 英文显示名, 泰文显示名, 繁体名]
+let airports = [];        // 每项 [三字码, 城市, 机场名, 国家码, 国家中文, 中文名, 规模, 英文显示名, 泰文显示名, 繁体名, 日文名]
 let countries = [];       // [[组名{zh,en,th,zht}, [[国家码, {zh,en,th,zht}], ...]], ...]
 let cname = {};           // 国家码 -> {zh,en,th,zht}
 let shown = [], sel = -1; // 列表里显示的, 和亮着的那一行(-1 = 没有)
@@ -118,19 +120,19 @@ const hm = ts => new Date(ts * 1000).toLocaleTimeString("zh-CN", {hour: "2-digit
 const byCode = code => airports.find(a => a[0] === code);
 // 当前语种下的机场名: 没有这个语种的名字就用英文
 // 屏幕上的名字为区分同城机场带了三字码("London LGW"), 这里旁边本来就显示三字码, 去掉
-const nameOf = a => ((lang === "zh" ? a[5] : lang === "zht" ? a[9] : lang === "th" ? a[8] : "") || a[7] || a[1]).replace(new RegExp("\\s*" + a[0] + "$"), "");
+const nameOf = a => ((lang === "zh" ? a[5] : lang === "zht" ? a[9] : lang === "th" ? a[8] : lang === "ja" ? a[10] : "") || a[7] || a[1]).replace(new RegExp("\\s*" + a[0] + "$"), "");
 const countryOf = a => (cname[a[3]] || {})[lang] || a[4];
 
 function search() {
   const q = $("q").value.trim().toLowerCase(), cc = $("country").value;
   const pool = cc ? airports.filter(a => a[3] === cc) : airports;
   // 选了国家没打字: 大机场在前, 同样大小里有当前语种名字的在前
-  const has = a => lang === "zh" ? !a[5] : lang === "zht" ? !a[9] : lang === "th" ? !a[8] : 0;
+  const has = a => lang === "zh" ? !a[5] : lang === "zht" ? !a[9] : lang === "th" ? !a[8] : lang === "ja" ? !a[10] : 0;
   if (!q) return cc ? pool.sort((x, y) => x[6] - y[6] || has(x) - has(y) || x[0].localeCompare(y[0])) : COMMON.map(byCode).filter(Boolean);
   const hits = [];
   for (const a of pool) {   // 各种语言的名字都能搜
-    const code = a[0].toLowerCase(), names = [a[5], a[1].toLowerCase(), (a[7] || "").toLowerCase(), a[8] || "", a[9] || ""].filter(Boolean);
-    const c = cname[a[3]] || {}, cs = [a[4], (c.en || "").toLowerCase(), c.th || ""].filter(Boolean);
+    const code = a[0].toLowerCase(), names = [a[5], a[1].toLowerCase(), (a[7] || "").toLowerCase(), a[8] || "", a[9] || "", a[10] || ""].filter(Boolean);
+    const c = cname[a[3]] || {}, cs = [a[4], (c.en || "").toLowerCase(), c.th || "", c.ja || ""].filter(Boolean);
     const rank = code === q ? 0 : names.includes(q) ? 1 : names.some(n => n.startsWith(q)) ? 2
                : q.length > 1 && code.startsWith(q) ? 3 : names.some(n => n.includes(q)) || a[2].toLowerCase().includes(q) ? 4
                : cs.some(n => n.includes(q)) ? 5 : -1;
@@ -197,7 +199,7 @@ function setLang(l) {
   document.querySelectorAll("#lang button").forEach(b => b.classList.toggle("on", b.dataset.lang === l));
   if (l === lang && $("q").placeholder) return;
   lang = l;
-  document.documentElement.lang = {zh: "zh-CN", en: "en", th: "th", zht: "zh-TW"}[l];
+  document.documentElement.lang = {zh: "zh-CN", en: "en", th: "th", zht: "zh-TW", ja: "ja"}[l];
   $("q").placeholder = TEXT[l].search;
   $("srcl").textContent = TEXT[l].src;
   $("vf").textContent = l === "zh" ? "飞常准" : "VariFlight";

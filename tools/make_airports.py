@@ -6,7 +6,7 @@
     https://davidmegginson.github.io/ourairports-data/countries.csv
 只收有 IATA 三字码、有定期航班的机场。中文名和屏幕用的是同一份(make_fb_gbk.all_names: 手写表 + 维基数据)。
 
-每条: [三字码, 城市(英文), 机场名(英文), 国家代码, 国家中文名, 中文名或"", 规模 0大/1中/2小, 屏幕英文名, 屏幕泰文名或""]
+每条: [三字码, 城市(英文), 机场名(英文), 国家代码, 国家中文名, 中文名或"", 规模 0大/1中/2小, 屏幕英文名, 屏幕泰文名或"", 繁体名或"", 日文名或""]
 屏幕英文名: 服务城市的英文名(维基数据, 没有就用所在地), 同城多机场时加区分, 见 en_names()。
 另外生成 countries.json: 国家下拉用的分组, [[组名, [[国家代码, 中文名], ...]], ...], 已排好序。
 需要 pip install babel pypinyin (只在生成时用)。
@@ -36,16 +36,17 @@ NAME_FIX = {"HK": "中国香港", "MO": "中国澳门", "TW": "中国台湾", "A
 # 选机场时国家下拉的分组。"中国"单独一组放最前, 大陆和港澳台排在一起。
 GROUPS = [("中国", None), ("亚洲", "AS"), ("欧洲", "EU"), ("北美洲", "NA"), ("南美洲", "SA"), ("大洋洲", "OC"), ("非洲", "AF")]
 CHINA = ["CN", "HK", "MO", "TW"]
-GROUP_NAMES = {"中国": {"zh": "中国", "en": "China", "th": "จีน"},
-               "亚洲": {"zh": "亚洲", "en": "Asia", "th": "เอเชีย"},
-               "欧洲": {"zh": "欧洲", "en": "Europe", "th": "ยุโรป"},
-               "北美洲": {"zh": "北美洲", "en": "North America", "th": "อเมริกาเหนือ"},
-               "南美洲": {"zh": "南美洲", "en": "South America", "th": "อเมริกาใต้"},
-               "大洋洲": {"zh": "大洋洲", "en": "Oceania", "th": "โอเชียเนีย"},
-               "非洲": {"zh": "非洲", "en": "Africa", "th": "แอฟริกา"},
-               "其他": {"zh": "其他", "en": "Other", "th": "อื่น ๆ"}}
+GROUP_NAMES = {"中国": {"zh": "中国", "en": "China", "th": "จีน", "ja": "中国"},
+               "亚洲": {"zh": "亚洲", "en": "Asia", "th": "เอเชีย", "ja": "アジア"},
+               "欧洲": {"zh": "欧洲", "en": "Europe", "th": "ยุโรป", "ja": "ヨーロッパ"},
+               "北美洲": {"zh": "北美洲", "en": "North America", "th": "อเมริกาเหนือ", "ja": "北アメリカ"},
+               "南美洲": {"zh": "南美洲", "en": "South America", "th": "อเมริกาใต้", "ja": "南アメリカ"},
+               "大洋洲": {"zh": "大洋洲", "en": "Oceania", "th": "โอเชียเนีย", "ja": "オセアニア"},
+               "非洲": {"zh": "非洲", "en": "Africa", "th": "แอฟริกา", "ja": "アフリカ"},
+               "其他": {"zh": "其他", "en": "Other", "th": "อื่น ๆ", "ja": "その他"}}
 EN_FIX = {"HK": "Hong Kong", "MO": "Macao", "TW": "Taiwan", "CN": "China"}
 TH_FIX = {"HK": "ฮ่องกง", "MO": "มาเก๊า", "TW": "ไต้หวัน", "CN": "จีน"}  # 标准译名是完整官方称谓, 太长
+JA_FIX = {"HK": "香港", "MO": "マカオ", "TW": "台湾", "CN": "中国"}
 
 
 HAND = g.hand_names()
@@ -60,7 +61,8 @@ ascii_fold = g.fold
 
 CITY_FIX = {"New York City": "New York", "Washington, D.C.": "Washington"}
 # 维基数据里"服务城市"写的是所在地、不是大家叫的城市的几个: 按惯例改过来(英文、泰文)
-CITY_OVERRIDE = {"TPE": ("Taipei", "ไทเป"), "TSA": ("Taipei", "ไทเป"), "YNY": ("Yangyang", "")}
+CITY_OVERRIDE = {"TPE": ("Taipei", "ไทเป"), "TSA": ("Taipei", "ไทเป"), "YNY": ("Yangyang", ""),
+                 "JRJ": ("Ruijin", "รุ่ยจิน")}
 
 
 def short_city(name):
@@ -242,6 +244,78 @@ def th_names(rows, wiki, en, aligned):
     return out
 
 
+# 日文名手写表: 同城多机场的区分, 和维基数据里不好用的几个(所在地、行政区全称)
+HAND_JA = {}
+for _it in """
+NRT 東京成田|HND 東京羽田|KIX 大阪関西|ITM 大阪伊丹|UKB 神戸|NGO 名古屋中部|NKM 名古屋小牧|CTS 札幌千歳|OKD 札幌丘珠|OKA 沖縄那覇|FUK 福岡
+PEK 北京|PKX 北京大興|PVG 上海浦東|SHA 上海虹橋|CTU 成都双流|TFU 成都天府|JHG 西双版納|TPE 台北桃園|TSA 台北松山|HKG 香港|MFM マカオ
+ICN ソウル仁川|GMP ソウル金浦|CJU 済州|PUS 釜山|BKK バンコク|DMK ドンムアン|SGN ホーチミン|DPS バリ島|CGK ジャカルタ|KUL クアラルンプール
+JFK ニューヨーク|EWR ニューアーク|LGA ラガーディア|IAD ワシントン|LHR ロンドン|CDG パリ|HNL ホノルル|GUM グアム|SPN サイパン|SYD シドニー|MEL メルボルン
+MNL マニラ|CEB セブ|MRU モーリシャス|FSZ 静岡|IBR 茨城|KLO ボラカイ島|REP シェムリアップ|SAI シェムリアップ|PNH プノンペン|KTI プノンペン KTI|DFW ダラス|MAA チェンナイ
+MWX 務安|PEN ペナン|MCY サンシャインコースト|UBN ウランバートル|HLD ハイラル|KHV ハバロフスク|DCA ワシントン DCA|OAK オークランド OAK|FLL フォートローダーデール
+DIG シャングリラ|KGT 康定|DCY 稲城|BPX チャムド|TCZ 騰衝|NBS 長白山|JZH 九寨溝|JGS 井岡山|YIC 宜春|YUS 玉樹|YLX 玉林|JRJ 瑞金|LDS 伊春|BSD 保山|ENH 恩施|LUM 芒市|WMT 遵義茅台|WXN 万州
+CDE 承徳|CWJ 滄源|DDR ティンリ|GMQ 果洛|DXJ 湘西|LNL 隴南|JSJ 建三江|JMJ 瀾滄|JGD 加格達奇|QSZ ヤルカンド|YTW ケリヤ|NLT ナラティ|NZL ジャラントン|NLH 寧蒗|WSK 巫山|SHF 石河子|HPG 神農架|CQW 武隆|CNI 長海|AXF アルシャー|HUO ホーリンゴル|SZH 朔州|BFY 蚌埠|HQQ 安陽|HTT 茫崖|ZFL 昭蘇|HBQ 祁連
+ANU アンティグア|BLA バルセロナ|BRC バリローチェ|BUQ ブラワヨ|BXY バイコヌール|HAS ハーイル|HBE アレクサンドリア|HOF ホフーフ|HSR ラージコート|SAG シルディ|SCQ サンティアゴ|TQO トゥルム|TUC トゥクマン|JUJ フフイ|PMV マルガリータ島|MRV ミネラリヌイエ·ヴォディ
+AGT シウダー·デル·エステ|CWB クリチバ|CCP コンセプシオン|CLO カリ|ENU エヌグ|GND グレナダ|GUM グアム|HHN フランクフルト HHN|HUX ウアトゥルコ|IPC イースター島|IXZ ポートブレア|KSA コスラエ|LGA ニューヨーク LGA|EWR ニューヨーク EWR|MJI トリポリ|MQP ネルスプロイト
+NOC ノック|NOS ノシ·ベ|NUM ネオム|OAX オアハカ|OVD アストゥリアス|PKC ペトロパブロフスク|PMC プエルト·モント|PYK テヘラン PYK|RUN レユニオン|RAK マラケシュ|SPX カイロ SPX|STI サンティアゴ|SUV スバ|SXM シント·マールテン|TBU トンガタプ|TSR ティミショアラ|UYU ウユニ|VVI サンタ·クルス|FEZ フェズ|FSC フィガリ|BCD バコロド|DSY ダラサコール
+CIA ローマ CIA|CFU コルフ島|CXI クリスマス島|LAE ラエ|BWA バイラワ|EIS トルトラ島|MNI モントセラト|COV アダナ|GOX ゴア GOX|GOI ゴア GOI|PZO シウダー·グアヤナ|DMK バンコク DMK|YNY 襄陽
+""".replace("\n", "|").split("|"):
+    if _it.strip():
+        HAND_JA[_it.split()[0]] = _it.split(None, 1)[1].strip()
+JA_MAX = 12  # 最多 12 个字, 再长的显示英文
+
+
+def ja_short(name):
+    """维基数据的日文名整理成短名: 去括号, 去掉"市""県""特別市"这类尾巴"""
+    name = re.split(r"[(（,、]", name or "")[0].strip().replace(" ", "")
+    name = re.sub(r"[＝=゠‐-]", "・", name)
+    for t in ("特別行政区", "特別自治市", "特別市", "広域市", "直轄市", "大都市圏", "自治州", "地区", "市", "町", "村", "県", "郡"):
+        if name.endswith(t) and len(name) - len(t) >= 2:
+            name = name[: -len(t)]
+            break
+    name = re.sub(r"(?<=[ァ-ー])[区州]$|(?:トゥチャ族.*|チベット族.*|[·・])$", "", name)
+    if name == "東京都":
+        name = "東京"
+    ok = name and len(name) <= JA_MAX and re.fullmatch(r"[\u3005\u3041-\u3096\u30a1-\u30fc\u4e00-\u9fff]+", name)
+    name = name.replace("・", "·")  # GBK 里没有日文的中点, 用中文的间隔号, 样子一样
+    try:
+        name.encode("gbk")
+    except UnicodeEncodeError:
+        return ""
+    return name if ok else ""
+
+
+def ja_names(rows, wiki, en, aligned):
+    """三字码 -> 日文地名。手写表 > 按中文名对齐的城市 > 通过校验的服务城市 > 机场日文名去掉"空港"。
+    都没有的屏幕上显示英文。同城多机场时跟英文一样带三字码。"""
+    path = os.path.join(HERE, "..", "assets", "wikidata", "ja_names.json")
+    if not os.path.exists(path):
+        sys.exit("没有 %s: 先运行 tools/fetch_ja_names.py" % path)
+    src = json.load(open(path, encoding="utf-8"))
+    country = {r[0]: r[3] for r in rows}
+    by_en = {}
+    for code, e in src.items():
+        for c in e["cities"]:
+            by_en.setdefault((c["en"], country.get(code)), c["ja"])
+    base = {}
+    for r in rows:
+        code, cc = r[0], r[3]
+        find = lambda e: ja_short(by_en.get((e, cc), "")) if e else ""  # noqa: E731
+        ap = re.sub(r"(国際|空軍基地|飛行場|空港|エアポート)+$", "", (src.get(code) or {}).get("ap", "").split("(")[0])
+        n = find((aligned.get(code) or ("",))[0]) or find((PICK.get(code) or {}).get("en")) or find(r[1]) or \
+            ja_short(ap if ap != (src.get(code) or {}).get("ap") else "")
+        base[code] = n
+    out = {}
+    for r in rows:
+        code = r[0]
+        if code in HAND_JA:
+            out[code] = HAND_JA[code]
+        elif base[code]:
+            q = en[code] != base_en(r, wiki, aligned)  # 英文名带了区分
+            out[code] = "%s %s" % (base[code], code) if q and len(base[code]) <= JA_MAX - 2 else base[code]
+    return out
+
+
 def main():
     zh = g.all_names()  # 和屏幕上用的是同一份中文名
     zh_names = Locale("zh").territories
@@ -270,10 +344,10 @@ def main():
     out.sort(key=lambda a: (a[6], a[0]))
     path = os.path.join(HERE, "..", "flightboard_host", "airports.json")
     json.dump(out, open(path, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
-    # 国家下拉: 按大洲分组(中国和港澳台单独一组放最前)。每个名字给三种语言, 组内顺序由页面按当前语言排。
+    # 国家下拉: 按大洲分组(中国和港澳台单独一组放最前)。每个名字给各种语言(繁体由 add_trad_names 补), 组内顺序由页面按当前语言排。
     used = {a[3] for a in out}
-    en_terr, th_terr = Locale("en").territories, Locale("th").territories
-    tri = lambda cc: {"zh": cname(cc), "en": EN_FIX.get(cc) or en_terr.get(cc, cc), "th": TH_FIX.get(cc) or th_terr.get(cc, cc)}  # noqa: E731
+    en_terr, th_terr, ja_terr = (Locale(x).territories for x in ("en", "th", "ja"))
+    tri = lambda cc: {"zh": cname(cc), "en": EN_FIX.get(cc) or en_terr.get(cc, cc), "th": TH_FIX.get(cc) or th_terr.get(cc, cc), "ja": JA_FIX.get(cc) or ja_terr.get(cc, cc)}  # noqa: E731
     py = lambda cc: "".join(lazy_pinyin(cname(cc)))  # noqa: E731
     groups = []
     for title, cont in GROUPS:
@@ -289,6 +363,12 @@ def main():
     print("泰文名: %d 个机场" % sum(1 for a in out if a[8]))
     import add_trad_names  # 繁体名(a[9] / zht)
     add_trad_names.main()
+    ja = ja_names(out, wiki, en, aligned)  # 日文名(a[10])
+    rows = json.load(open(path, encoding="utf-8"))
+    for a in rows:
+        a.append(ja.get(a[0], ""))
+    json.dump(rows, open(path, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+    print("日文名: %d 个机场" % sum(1 for a in rows if a[10]))
     miss = sorted(set(zh) - seen)
     print("wrote %s: %d airports (大 %d / 中 %d / 小 %d), 有中文名 %d; 表里有但清单里没有的: %s" % (
         os.path.normpath(path), len(out), *(sum(1 for a in out if a[6] == k) for k in (0, 1, 2)),

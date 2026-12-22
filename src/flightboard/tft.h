@@ -29,18 +29,28 @@ static const uint16_t FB_LOGO_PX[1] PROGMEM = {0};
 #define TFT_RST 5
 #define TFT_CS 7
 #define TFT_BL 6
+#ifdef DUAL  // 两块屏共用 SCL/SDA/DC/RES/BLK, 各自一根片选: 0 号 GPIO7(左), 1 号 GPIO10(右)
+#define TFT_CS2 10
+#endif
 #define TFT_HZ 26000000
+#ifdef PORTRAIT  // 竖放: 240 宽 320 高
+#define TFT_W 240
+#define TFT_H 320
+#else
 #define TFT_W 320
 #define TFT_H 240
+#endif
 
 namespace tft {
 
 static uint16_t pal[64] = {0x0000, 0xF800, 0x07E0, 0x001F, 0xFFE0, 0x07FF, 0xF81F, 0xCE79,
                            0x4208, 0xC208, 0x4608, 0x4218, 0xCE68, 0x4679, 0xCA39, 0xFFFF};
 static uint16_t bgColor = 0;  // SBC 设的文字底色
-static uint8_t rotation = 0;  // 0 / 1 = 横屏的两个方向
+static uint8_t rotation = 0;  // 0 / 1 = 同一种摆法的两个方向(转 180 度)
 static bool thaiMode = false; // 泰文模式: 文字里 0xA1..0xFB 的字节按 TIS-620 泰文解释(否则按 GBK 汉字)
 static uint16_t buf[TFT_W];   // 一行像素, 已换成大端
+// 文字的横向裁剪范围: 滚动的地名只在自己那一栏里画, 出了栏的部分不画。CLIP(x1,x2); 设, 平时是整屏
+static int clipX1 = 0, clipX2 = TFT_W - 1;
 
 static inline uint16_t be(uint16_t c) { return (uint16_t)((c >> 8) | (c << 8)); }
 static inline void wcmd(uint8_t c) {
@@ -70,14 +80,40 @@ static void fillRect(int x, int y, int w, int h, uint16_t c) {
   for (int r = 0; r < h; r++) SPI.writeBytes((const uint8_t *)buf, w * 2);
 }
 
-static void setRotation(uint8_t r) {
+#ifdef DUAL
+static uint8_t curScreen = 0;
+static void sel(int n) {  // 之后的命令发给哪块屏
+  curScreen = n & 1;
+  digitalWrite(TFT_CS, curScreen ? HIGH : LOW);
+  digitalWrite(TFT_CS2, curScreen ? LOW : HIGH);
+}
+#endif
+
+static void setRotation1(uint8_t r) {
   rotation = r & 1;
   wcmd(0x36);
+#ifdef PORTRAIT
+  SPI.transfer(rotation ? 0xC0 : 0x00);  // 竖屏: 原样 / MX+MY 转 180 度
+#else
   SPI.transfer(rotation ? 0xA0 : 0x60);  // MV+MY / MV+MX: 横屏的两个朝向
+#endif
+}
+
+static void setRotation(uint8_t r) {
+#ifdef DUAL  // 两块屏一起转
+  uint8_t was = curScreen;
+  for (int n = 0; n < 2; n++) { sel(n); setRotation1(r); }
+  sel(was);
+#else
+  setRotation1(r);
+#endif
 }
 
 static void begin(uint8_t rot) {
   pinMode(TFT_CS, OUTPUT); digitalWrite(TFT_CS, HIGH);
+#ifdef DUAL
+  pinMode(TFT_CS2, OUTPUT); digitalWrite(TFT_CS2, HIGH);
+#endif
   pinMode(TFT_DC, OUTPUT); digitalWrite(TFT_DC, HIGH);
   pinMode(TFT_RST, OUTPUT);
   // 冷上电时屏的电源比 ESP 起得慢, 复位发早了它收不到, 之后整屏不亮; 先等电源稳住
@@ -86,14 +122,19 @@ static void begin(uint8_t rot) {
   digitalWrite(TFT_RST, HIGH); delay(200);
   SPI.begin(TFT_SCK, -1, TFT_SDA, -1);
   SPI.beginTransaction(SPISettings(TFT_HZ, MSBFIRST, SPI_MODE0));  // 这条总线只有屏, 一直占着
-  digitalWrite(TFT_CS, LOW);
+#ifdef DUAL
+  for (int n = 1; n >= 0; n--) { sel(n);  // 两块屏各初始化一遍, 最后停在 0 号
+#else
+  { digitalWrite(TFT_CS, LOW);
+#endif
   wcmd(0x11); delay(150);          // 退出睡眠
   wcmd(0x3A); SPI.transfer(0x55);  // 16 位色
-  setRotation(rot);
+  setRotation1(rot);
   wcmd(0x21);                      // 反色开
   wcmd(0x13);
   fillRect(0, 0, TFT_W, TFT_H, 0);
   wcmd(0x29);                      // 开显示
+  }
   pinMode(TFT_BL, OUTPUT); digitalWrite(TFT_BL, HIGH);  // 清完屏再开背光, 不闪花屏
 }
 
@@ -152,9 +193,11 @@ static void makeLut(uint16_t fg, uint16_t bg, uint16_t *lut) {
 
 // 画一个字模: w x h 的格子, sx/sy 整数倍放大
 static void glyph(int x, int y, const uint8_t *g, int w, int h, const uint16_t *lut, int sx, int sy) {
-  if (x < 0 || y < 0 || x + w * sx > TFT_W || y + h * sy > TFT_H) return;
+  if (y < 0 || y + h * sy > TFT_H) return;
+  int X0 = max(x, clipX1), X1 = min(x + w * sx - 1, clipX2);  // 只画裁剪范围里的那几列
+  if (X1 < X0) return;
   int stride = (w + 1) / 2;
-  window(x, y, w * sx, h * sy);
+  window(X0, y, X1 - X0 + 1, h * sy);
   for (int r = 0; r < h; r++) {
     const uint8_t *row = g + r * stride;
     int n = 0;
@@ -163,7 +206,7 @@ static void glyph(int x, int y, const uint8_t *g, int w, int h, const uint16_t *
       uint16_t px = lut[(c & 1) ? (v & 15) : (v >> 4)];
       for (int k = 0; k < sx; k++) buf[n++] = px;
     }
-    for (int k = 0; k < sy; k++) SPI.writeBytes((const uint8_t *)buf, n * 2);
+    for (int k = 0; k < sy; k++) SPI.writeBytes((const uint8_t *)(buf + (X0 - x)), (X1 - X0 + 1) * 2);
   }
 }
 
@@ -182,9 +225,9 @@ static const uint8_t *hanzi(int size, uint16_t code) {
 // 排版在 thai.h(和串口屏共用)。泰文比汉字高, 往上多占 3 行, 多出来的行没有笔画就不画(不会盖掉上面的东西)。
 static void thaiText(int size, int x, int y, const char *s, int n, uint16_t fg) {
   int h = size + 4;
-  int pen = thaiCompose(size, s, n);
-  if (pen > TFT_W - x) pen = TFT_W - x;
-  if (pen <= 0) return;
+  int pen = min(thaiCompose(size, s, n), TH_W);
+  int X0 = max(x, clipX1), X1 = min(x + pen - 1, clipX2);
+  if (X1 < X0) return;
   uint16_t lut[16];
   makeLut(fg, bgColor, lut);
   for (int r = 0; r < h; r++) {
@@ -194,9 +237,9 @@ static void thaiText(int size, int x, int y, const char *s, int n, uint16_t fg) 
     // 字号以内的行照常画(带底色, 和汉字一致); 多出来的上下几行只画有笔画的
     if ((r < 3 || r >= 3 + size) && !any) continue;
     if (Y < 0 || Y >= TFT_H) continue;
-    for (int c = 0; c < pen; c++) buf[c] = lut[thLine[r][c]];
-    window(x, Y, pen, 1);
-    SPI.writeBytes((const uint8_t *)buf, pen * 2);
+    for (int c = X0; c <= X1; c++) buf[c - X0] = lut[thLine[r][c - x]];
+    window(X0, Y, X1 - X0 + 1, 1);
+    SPI.writeBytes((const uint8_t *)buf, (X1 - X0 + 1) * 2);
   }
 }
 
@@ -225,12 +268,12 @@ static int latinWidth(int size, const char *s, int n) {
 static void latinText(int size, int x, int y, const char *s, int n, const uint16_t *lut) {
   int gw = size == 16 ? FB_LAT_GW16 : FB_LAT_GW12, stride = (gw + 1) / 2;
   const uint8_t *font = size == 16 ? FB_LAT16 : FB_LAT12, *adv = size == 16 ? FB_LAT16_ADV : FB_LAT12_ADV;
-  int w = latinWidth(size, s, n);
-  if (x + w > TFT_W) w = TFT_W - x;
-  if (w <= 0 || y < 0 || y + size > TFT_H) return;
+  int w = min(latinWidth(size, s, n), 480);
+  int X0 = max(x, clipX1), X1 = min(x + w - 1, clipX2);
+  if (X1 < X0 || y < 0 || y + size > TFT_H) return;
   // 一行一行合成: 字模比字宽宽一点, 相邻字母的笔画取最大值叠起来
-  static uint8_t row[TFT_W];
-  window(x, y, w, size);
+  static uint8_t row[480];
+  window(X0, y, X1 - X0 + 1, size);
   for (int r = 0; r < size; r++) {
     memset(row, 0, w);
     int pen = 0;
@@ -245,8 +288,8 @@ static void latinText(int size, int x, int y, const char *s, int n, const uint16
       }
       pen += pgm_read_byte(&adv[idx]);
     }
-    for (int k = 0; k < w; k++) buf[k] = lut[row[k]];
-    SPI.writeBytes((const uint8_t *)buf, w * 2);
+    for (int k = X0; k <= X1; k++) buf[k - X0] = lut[row[k - x]];
+    SPI.writeBytes((const uint8_t *)buf, (X1 - X0 + 1) * 2);
   }
 }
 
@@ -369,6 +412,10 @@ static void run(const char *p) {
     if (!strcmp(name, "SCC")) pal[a[0] & 63] = (uint16_t)a[1];
     else if (!strcmp(name, "SBC")) bgColor = COL(0);
     else if (!strcmp(name, "CLS")) fillRect(0, 0, TFT_W, TFT_H, COL(0));
+#ifdef DUAL
+    else if (!strcmp(name, "SEL")) sel(a[0]);
+#endif
+    else if (!strcmp(name, "CLIP")) { clipX1 = max(0L, a[0]); clipX2 = min((long)TFT_W - 1, a[1]); }
     else if (!strcmp(name, "BOXF")) fillRect(a[0], a[1], a[2] - a[0] + 1, a[3] - a[1] + 1, COL(4));
     else if (!strcmp(name, "BOX")) {
       fillRect(a[0], a[1], a[2] - a[0] + 1, 1, COL(4));

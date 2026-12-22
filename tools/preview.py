@@ -4,6 +4,7 @@
     tools/preview.py [秒数=28] [输出目录=preview] [frames] [tft]
 
 加 tft: 接的是 TFT 版固件, 文字用固件同一份字模渲染。
+加 vert: 竖屏版固件(240x320)。
 
 加 frames 会把每条命令之后的画面都存一张 frame_NNN.png, 用来看扫描动画的中间状态。
 
@@ -21,7 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "flightboard_host"))
 import host  # noqa: E402
 
-W, H, SCALE = 320, 240, 3
+W, H, SCALE = (240, 320, 3) if "vert" in sys.argv else (320, 240, 3)
 
 # 屏幕上电时的默认调色板 (说明书"颜色对应表"), 之后被 SCC 覆盖
 DEFAULT565 = [0x0000, 0xF800, 0x07E0, 0x001F, 0xFFE0, 0x07FF, 0xF81F, 0xCE79,
@@ -102,14 +103,29 @@ class Screen:
                 x, y, r = num(0), num(1), num(2)
                 box = (x - r, y - r, x + r, y + r)
                 d.ellipse(box, **({"fill": self.col(num(3))} if name == "CIRF" else {"outline": self.col(num(3))}))
+            elif name == "CLIP":
+                self.clip = (num(0), num(1))
             elif name in ("DS12", "DS16"):
+                clip = getattr(self, "clip", (0, W - 1))
+                keep = self.img.copy() if clip != (0, W - 1) else None
                 self.text(int(name[2:]), num(0), num(1), s(2), num(3))
+                if keep:  # 滚动的地名: 栏外的部分不画, 把原来的像素贴回去
+                    if clip[0] > 0:
+                        self.img.paste(keep.crop((0, 0, clip[0], H)), (0, 0))
+                    if clip[1] < W - 1:
+                        self.img.paste(keep.crop((clip[1] + 1, 0, W, H)), (clip[1] + 1, 0))
             elif name == "DSD":
                 self.text(num(0), num(1), num(2), s(3), num(6), num(4), num(5))
             else:
                 self.unknown.add(name)
 
     def save(self, path):
+        if hasattr(self, "imgs"):  # 双屏: 左右拼在一起, 中间留条缝
+            both = Image.new("RGB", (W * 2 + 8, H), (60, 60, 60))
+            both.paste(self.imgs[0], (0, 0))
+            both.paste(self.imgs[1], (W + 8, 0))
+            both.resize(((W * 2 + 8) * SCALE, H * SCALE), Image.NEAREST).save(path)
+            return
         self.img.resize((W * SCALE, H * SCALE), Image.NEAREST).save(path)
 
 
@@ -149,7 +165,12 @@ class TftScreen(Screen):
             sb = re.fullmatch(r"SBC\((\d+)\);", one)
             lgm = re.fullmatch(r"LOGO\((\d+),(\d+),(\d+)(?:,(\d+))?\);", one)
             lang = re.fullmatch(r"LANG\((\d+)\);", one)
-            if lang:
+            sel = re.fullmatch(r"SEL\((\d+)\);", one)
+            if sel:  # 双屏固件: 之后的命令画到第几块屏
+                if not hasattr(self, "imgs"):
+                    self.imgs = [self.img, Image.new("RGB", (W, H))]
+                self.img = self.imgs[int(sel.group(1)) & 1]
+            elif lang:
                 self.lang = int(lang.group(1))
             elif lgm:
                 self.logo(*(int(v) for v in lgm.groups() if v is not None))
@@ -182,7 +203,7 @@ class TftScreen(Screen):
         gw, h = (12, 20) if size == 16 else (10, 16)
         stride = (gw + 1) // 2
         data, adv, ink = self.arr["FB_TH%d" % size], self.arr["FB_TH%d_ADV" % size], self.arr["FB_TH%d_INK" % size]
-        line = [[0] * 320 for _ in range(h)]
+        line = [[0] * W for _ in range(h)]
         pen, base_x, base_ink, base_cp, upper = 0, None, 0, 0, False
 
         def put(i, gx):
@@ -191,7 +212,7 @@ class TftScreen(Screen):
                 for c in range(gw):
                     v = g[r * stride + c // 2]
                     a = (v & 15) if c & 1 else (v >> 4)
-                    if a and 0 <= gx + c < 320:
+                    if a and 0 <= gx + c < W:
                         line[r][gx + c] = max(line[r][gx + c], a)
 
         def mark(i):
@@ -209,7 +230,7 @@ class TftScreen(Screen):
                     for c in range(size // 2):
                         v = g[r * ((size // 2 + 1) // 2) + c // 2]
                         a = (v & 15) if c & 1 else (v >> 4)
-                        if a and pen + c < 320:
+                        if a and pen + c < W:
                             line[r + 3][pen + c] = max(line[r + 3][pen + c], a)
                 pen += size // 2
                 base_x = None
@@ -300,6 +321,8 @@ class TftScreen(Screen):
 
 
 def main():
+    if "vert" in sys.argv:
+        sys.argv.remove("vert")
     tft = "tft" in sys.argv
     if tft:
         sys.argv.remove("tft")

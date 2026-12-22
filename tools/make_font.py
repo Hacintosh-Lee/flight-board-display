@@ -2,7 +2,7 @@
 """生成 TFT 版航班牌用的平滑字库 include/fb_font.h。
 
 串口屏自带点阵字库, 直驱的 TFT 屏没有, 所以把用得到的字用电脑上的字体渲染成 4 位灰度(16 级)点阵:
-  - 汉字: 只收 make_fb_gbk.py 里出现过的字(界面文字 + 机场中文名), 12 和 16 两种大小, 按 GBK 码查
+  - 汉字: 只收 make_fb_gbk.py 里出现过的字(界面文字 + 机场的中文、日文名), 12 和 16 两种大小, 按 GBK 码查
   - ASCII: 0x20~0x7E 全收, 12 / 16 / 32 三种大小(32 给顶栏的大时钟), 等宽, 宽度是字号的一半
 格子大小和串口屏的字库一致(半角 size/2 宽, 全角 size 宽), 所以版面坐标一个都不用改。
 
@@ -34,9 +34,9 @@ def used_text():
         m = re.match(r'(?:static const char S_\w+\[\] = .*;|  \{"\w{3}", ".*\},)  // (.*)$', ln.rstrip("\n"))
         if m:
             out.append(m.group(1))
-        m = re.match(r'static const char \*const S_\w+_L\[4\] = .*;  // .* / (.*)$', ln.rstrip("\n"))
-        if m:  # 四语种表行尾的最后一段是繁体
-            out.append(m.group(1))
+        m = re.match(r'static const char \*const S_\w+_L\[5\] = .*;  // .* / (.*) / (.*)$', ln.rstrip("\n"))
+        if m:  # 五语种表行尾的最后两段是繁体、日文
+            out += m.groups()
     return "".join(out)
 
 FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "fonts")

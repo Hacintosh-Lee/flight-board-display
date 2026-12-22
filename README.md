@@ -1,6 +1,6 @@
 # 航班牌 · ESP32-C3 机场航班信息屏
 
-把真实机场的出发/到达航班显示在一块小屏上，像缩小版的机场航显。全球四千多个机场可选，界面支持简体中文、繁体中文、英文、泰文。
+把真实机场的出发/到达航班显示在一块小屏上，像缩小版的机场航显。全球四千多个机场可选，界面支持简体中文、繁体中文、英文、泰文，彩屏版还支持日文。
 
 - **屏幕**：2.4 寸 ST7789（240×320，横放）彩屏；也支持 UsartGPU 串口屏
 - **主控**：ESP32-C3（Super Mini 之类的小板都行）
@@ -75,7 +75,7 @@ python3 -m venv .venv
 
 ### 字库
 
-彩屏没有内置字库，固件里的中文（简体、繁体）/英文/泰文点阵（`include/fb_font.h`）是用开源字体渲染好、随仓库附带的，直接编译即可：
+彩屏没有内置字库，固件里的中文（简体、繁体）/日文/英文/泰文点阵（`include/fb_font.h`）是用开源字体渲染好、随仓库附带的，直接编译即可：
 
 | 用途 | 字体 |
 |---|---|
@@ -114,6 +114,7 @@ esptool.py --chip esp32c3 write_flash 0x0 flightboard_tft-merged.bin
 
 ```bash
 .venv/bin/pio run -e flightboard_tft -t upload    # 2.4 寸彩屏版
+.venv/bin/pio run -e flightboard_tft_portrait -t upload    # 彩屏竖着放
 .venv/bin/pio run -e flightboard -t upload        # 串口屏版
 ```
 
