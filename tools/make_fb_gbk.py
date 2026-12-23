@@ -24,6 +24,20 @@ def trad(text):
     except UnicodeEncodeError:
         return "".join(c if c.encode("gbk", "ignore") else o for c, o in zip(t, text)) if len(t) == len(text) else text
 
+
+def trad_place(name, conv=trad):
+    """地名简体 -> 繁体。译名里的"里托扎采干"是记音的字, 不能按词转成"裡託紮採幹"; "图库""布尔"也不是词"""
+    t = conv(name)
+    if len(t) != len(name):
+        return t
+    t = "".join(o if o in "里托扎采干" else c for c, o in zip(t, name))
+    for zh, zht in (("图库", "圖庫"), ("布尔", "布爾")):
+        i = name.find(zh)
+        if i >= 0:
+            t = t[:i] + zht + t[i + len(zh):]
+    return t
+
+
 STRINGS = {
     "S_JICHANG": "机场",
     "S_DEP": "出发",
@@ -147,6 +161,16 @@ SYD 悉尼|MEL 墨尔本|BNE 布里斯班|PER 珀斯|ADL 阿德莱德|CNS 凯恩
 CBR 堪培拉|HBA 霍巴特|LST 朗塞斯顿|OOL 黄金海岸|MCY 阳光海岸|DRW 达尔文|TSV 汤斯维尔|NTL 纽卡斯尔|ASP 爱丽斯泉
 AYQ 乌鲁鲁|MQL 米尔迪拉|ABX 奥尔伯里|DPO 德文波特|BNK 巴利纳|HTI 汉密尔顿岛|PPP 普罗瑟派恩|MKY 麦凯|ROK 罗克汉普顿
 KGI 卡尔古利|BME 布鲁姆|KTA 卡拉萨|PHE 黑德兰港|WLG 惠灵顿|ZQN 皇后镇|DUD 但尼丁|POM 莫尔兹比港|NOU 努美阿|PPT 帕皮提
+CRK 克拉克|CGY 卡加延德奥罗|SZB 梳邦|AMD 艾哈迈达巴德|BBI 布巴内斯瓦尔|HSR 拉杰科特|HSS 希萨尔|HWR 哈尔瓦拉|IXZ 布莱尔港|TRZ 蒂鲁吉拉帕利|VTZ 维沙卡帕特南
+HAQ 哈尼马杜|MZR 马扎里沙里夫|OEC 欧库西|BXY 拜科努尔|KZO 克孜勒奥尔达|PPK 彼得罗巴甫尔|CRZ 土库曼纳巴德|SUI 苏呼米|RSI 红海|AOE 埃斯基谢希尔|COV 阿达纳|SAW 伊斯坦布尔SAW
+CEK 车里雅宾斯克|KJA 克拉斯诺亚尔斯克|KRR 克拉斯诺达尔|NJC 下瓦尔托夫斯克|PKC 堪察加|UUS 南萨哈林斯克
+OTP 布加勒斯特|BBU 布加勒斯特BBU|TSR 蒂米什瓦拉|BFS 贝尔法斯特|GLA 格拉斯哥|PIK 格拉斯哥PIK|BTS 布拉迪斯拉发|CRL 沙勒罗瓦|DBV 杜布罗夫尼克|EVE 哈尔斯塔|KRS 克里斯蒂安桑
+FSC 菲加里|HAJ 汉诺威|JCL 布杰约维采|MST 马斯特里赫特|NYO 斯德哥尔摩NYO|VST 斯德哥尔摩VST|SCR 塞伦|SUF 拉默齐亚|PDL 蓬塔德尔加达|FUE 富埃特文图拉|TFN 特内里费北|TFS 特内里费南|SCQ 孔波斯特拉|VLC 瓦伦西亚
+ALB 奥尔巴尼|CHS 查尔斯顿|CVG 辛辛那提|DCA 华盛顿里根|DJT 西棕榈滩|IND 印第安纳波利斯|MSP 明尼阿波利斯|OKC 俄克拉何马城|STL 圣路易斯|YHM 哈密尔顿|YYJ 维多利亚
+AGU 阿瓜斯卡连特斯|NLU 墨西哥城NLU|VSA 比亚埃尔莫萨|SAL 圣萨尔瓦多|ILS 圣萨尔瓦多ILS|ZSA 圣萨尔瓦多岛|SAP 圣佩德罗苏拉|SCU 古巴圣地亚哥|AUA 阿鲁巴|GND 格林纳达|PLS 普罗维登西亚莱斯|SKB 巴斯特尔|SXM 圣马丁岛
+ANF 安托法加斯塔|CCP 康塞普西翁|PUQ 蓬塔阿雷纳斯|SCL 圣地亚哥|BRC 巴里洛切|COR 科尔多瓦|CRD 里瓦达维亚|EZE 布宜诺斯艾利斯|JUJ 胡胡伊|RES 雷西斯滕西亚|RGL 里奥加耶戈斯|TUC 图库曼
+CNF 贝洛奥里藏特|FLN 弗洛里亚诺波利斯|GIG 里约热内卢|SLZ 圣路易斯SLZ|SSA 萨尔瓦多|VIX 维多利亚VIX|BLA 巴塞罗那BLA|PMV 玛格丽塔岛|VLN 巴伦西亚|ENO 恩卡纳西翁|ESM 埃斯梅拉达斯|PBM 帕拉马里博|VVI 圣克鲁斯
+BOY 博博迪乌拉索|BUQ 布拉瓦约|BVC 博阿维斯塔|BVB 博阿维斯塔BVB|DAR 达累斯萨拉姆|ENU 埃努古|HBE 亚历山大|MJI 的黎波里|MQP 姆博贝拉|PNR 黑角|RAK 马拉喀什|SHO 姆巴巴内|VFA 维多利亚瀑布|WDH 温得和克|ZSE 圣皮埃尔
 """
 
 
@@ -449,7 +473,7 @@ def main():
         if item:
             iata, name = item.split(None, 1)
             assert len(iata) == 3, item
-            assert len(name) <= 5, f"{item}: 最多 5 个汉字"
+            assert len(name) <= 8, f"{item}: 最多 8 个字"  # 彩屏放不下会滚动
     seen = {}
     for iata, name in all_names().items():
         try:
@@ -484,7 +508,7 @@ def main():
               "struct FbAirport { char iata[4]; const char *name; const char *tname; };",
               "static const FbAirport FB_AIRPORTS[] = {"]
     for iata in sorted(seen):
-        t = trad(seen[iata])
+        t = trad_place(seen[iata])
         if t == seen[iata]:
             lines.append(f'  {{"{iata}", {c_str(seen[iata])}, nullptr}},  // {seen[iata]}')
         else:

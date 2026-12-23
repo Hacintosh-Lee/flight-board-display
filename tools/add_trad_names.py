@@ -9,6 +9,8 @@ import os
 
 import opencc
 
+from make_fb_gbk import trad_place
+
 _tw = opencc.OpenCC("s2twp")
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "flightboard_host")
 
@@ -24,7 +26,7 @@ def main():
         while len(a) < 9:
             a.append("")
         del a[9:]
-        a.append(trad(a[5]))
+        a.append(trad_place(a[5], trad))
     json.dump(rows, open(p, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
 
     p = os.path.join(HERE, "countries.json")

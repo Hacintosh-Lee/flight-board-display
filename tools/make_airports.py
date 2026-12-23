@@ -62,7 +62,7 @@ ascii_fold = g.fold
 CITY_FIX = {"New York City": "New York", "Washington, D.C.": "Washington"}
 # 维基数据里"服务城市"写的是所在地、不是大家叫的城市的几个: 按惯例改过来(英文、泰文)
 CITY_OVERRIDE = {"TPE": ("Taipei", "ไทเป"), "TSA": ("Taipei", "ไทเป"), "YNY": ("Yangyang", ""),
-                 "JRJ": ("Ruijin", "รุ่ยจิน")}
+                 "JRJ": ("Ruijin", "รุ่ยจิน"), "CRK": ("Clark", "คลาร์ก")}
 
 
 def short_city(name):
