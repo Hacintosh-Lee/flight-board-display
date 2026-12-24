@@ -5,7 +5,7 @@
 - **屏幕**：2.4 寸 ST7789（240×320，横放）彩屏；也支持 UsartGPU 串口屏
 - **主控**：ESP32-C3（Super Mini 之类的小板都行）
 - **数据**：三选一：[飞常准 VariFlight](https://cmcp.variflight.com/#access)、[AirLabs](https://airlabs.co)、[aviationstack](https://aviationstack.com)（全球机场）
-- **两种用法**：插着 Mac 由电脑取数推送；或者配好 WiFi 后板子自己联网取数，完全不用电脑
+- **两种用法**：插着电脑（Mac / Windows / Linux）由电脑取数推送；或者配好 WiFi 后板子自己联网取数，完全不用电脑
 
 显示内容：航班时间、航班号、航司标志、目的地/出发地、航站楼、状态（计划 / 预计 / 延误 / 登机 / 取消……）。延误分级显示：晚 15 分钟以内按计划，15–29 分钟标「预计」，30 分钟以上整格标橙色「延误」。时间按机场当地时间显示，时区自动从航班数据（飞常准是机场信息）里算。
 
@@ -120,7 +120,7 @@ esptool.py --chip esp32c3 write_flash 0x0 flightboard_tft-merged.bin
 
 ---
 
-## 用法一：插着电脑（Mac / Windows）
+## 用法一：插着电脑（Mac / Windows / Linux）
 
 电脑端的推送程序负责取数、算时区、按所选语言准备地名，再通过 USB 推给屏幕。
 
@@ -145,6 +145,23 @@ bash tools/build_app.sh                        # 生成 ~/Applications/航班牌
 - 不想用了：双击同文件夹的 `卸载.bat`，停止程序并取消开机自启。
 
 exe 由 GitHub Actions 在 Windows 上用 PyInstaller 打包（`.github/workflows/windows.yml`），也可以装好 Python 后直接 `python flightboard_host/host.py`。
+
+### 插着 Linux 电脑
+
+到 [Releases](../../releases) 下载 `FlightBoard-linux.tar.gz`。需要 Python 3.7 以上和 systemd，x86 和 ARM（树莓派）通用：
+
+```bash
+tar xzf FlightBoard-linux.tar.gz
+cd FlightBoard-linux          # 把数据源密钥文件(variflight_key.txt 等, 一行密钥)放进这里
+./install.sh                  # 不要加 sudo
+```
+
+- 装到 `~/.local/share/flightboard`，设成开机自启的后台服务（用户级 systemd），控制页面 <http://127.0.0.1:8377>。
+- 中间会问一次管理员密码：写一条 udev 规则，让普通用户能读写航班牌的 USB 口，也让 ModemManager 不去碰它。
+- 日志：`journalctl --user -u flightboard -f`。升级：解压新版再跑一次 `install.sh`，密钥和设置会保留。
+- 卸载：`~/.local/share/flightboard/uninstall.sh`（加 `--purge` 连密钥和设置一起删）。
+
+压缩包由 GitHub Actions 打包，并在 Ubuntu 上实际安装测试（`.github/workflows/linux.yml`）。
 
 ## 用法二：只用 WiFi，不接电脑
 

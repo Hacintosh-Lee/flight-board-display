@@ -17,18 +17,21 @@
 密钥各放在同目录 airlabs_key.txt / aviationstack_key.txt / variflight_key.txt 里一行,
 或环境变量 AIRLABS_KEY / AVIATIONSTACK_KEY / VARIFLIGHT_KEY。
 
-端口自动找: 向每个没被别的程序占用的 USB 串口(Mac 的 usbmodem / Windows 上乐鑫芯片的 COM 口)
+端口自动找: 向每个没被别的程序占用的 USB 串口(Mac 的 usbmodem / Windows 和 Linux 上乐鑫芯片的口)
 发 "$?", 回 "$ID,flightboard" 的就是。也可以用环境变量 FLIGHTBOARD_PORT 指定。
 
+Linux: 用 FlightBoard-linux.tar.gz 里的 install.sh 装成用户级 systemd 服务, 见 tools/linux/。
 Windows: 打包成 FlightBoard.exe(tools/build_windows.py), 双击就装成开机自启, 见 win_install()。
 """
 import getpass
+import http.client
 import json
 import queue
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import re
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -40,6 +43,8 @@ try:
 except ImportError:  # Python 3.8 及以前
     ZoneInfo = None
 
+# Linux 安装包自带一份 pyserial(放在 lib/), 不用另外装; 系统里已经有的优先
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import serial
 
 WINDOWS = sys.platform == "win32"
@@ -511,8 +516,27 @@ def port_busy(dev):
     try:
         out = subprocess.run(["lsof", dev], capture_output=True, text=True, timeout=5).stdout
         return bool(out.strip())
+    except FileNotFoundError:
+        return proc_busy(dev)  # 精简的 Linux 上常常没装 lsof
     except Exception:
         return False
+
+
+def proc_busy(dev):
+    """Linux: 从 /proc 里看有没有别的进程开着这个口(只看得到自己这个用户的进程)"""
+    dev, me = os.path.realpath(dev), str(os.getpid())
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit() and p != me]
+    except OSError:
+        return False
+    for pid in pids:
+        try:
+            for fd in os.listdir("/proc/%s/fd" % pid):
+                if os.path.realpath("/proc/%s/fd/%s" % (pid, fd)) == dev:
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 def ask(ser, line, prefix, timeout=2.0):
@@ -740,31 +764,72 @@ def push(ser, cache):
             raise serial.SerialException("屏幕没应答")
 
 
-def refresh(cache):
-    """取出发和到达。返回是否至少有一边成功。"""
-    STATE.update(status="loading", error="")
-    ok, err = False, ""
-    for kind in ("D", "A"):
+# 一轮里因为断线没取到的方向: kinds 哪几个, at 几点补取, n 补过几次
+RETRY = {"kinds": [], "at": 0, "n": 0}
+
+
+def net_error(e):
+    """连接没建起来、中途断了、对方服务器临时出错: 值得很快再试。
+    密钥不对、额度用完、返回 0 条这类, 马上重试也没用, 只会白扣额度。"""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code >= 500
+    return isinstance(e, (OSError, http.client.HTTPException))
+
+
+def fetch_retry(kind, tries=3):
+    """取一个方向; 连不上就隔两秒再试, 一共 3 次。等到超时的不当场重试, 免得页面卡很久"""
+    for i in range(tries):
         try:
-            scraped, lines = fetch(kind)
+            return fetch(kind)
+        except Exception as e:
+            slow = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), (TimeoutError, socket.timeout)) \
+                or isinstance(e, socket.timeout)
+            if i == tries - 1 or slow or isinstance(e, urllib.error.HTTPError) or not net_error(e):
+                raise
+            time.sleep(2)
+
+
+def save_cache(cache, when):
+    save_json(CACHE_FILE, {"airport": AIRPORT, "provider": provider(), "time": when, "data": cache,
+                           "missing": RETRY["kinds"]})
+
+
+def refresh(cache, kinds=("D", "A"), when=None):
+    """取出发和到达(补取时只取 kinds 里的)。返回是否至少有一边成功。
+    when: 补取时传这一轮原来的取数时间, 下一轮仍按原来的时间表。"""
+    STATE.update(status="loading", error="")
+    ok, err, missing = False, "", []
+    for kind in kinds:
+        try:
+            scraped, lines = fetch_retry(kind)
             cache[kind] = (scraped, lines)
             ok = True
             log("取数 %s: %d 条" % (kind, len(lines)))
         except Exception as e:  # 网络抖动不该让常驻进程退出, 沿用旧数据
             err = hide_keys(str(e))
             log("取数 %s 失败: %s" % (kind, err))
-    if ok:
-        save_json(CACHE_FILE, {"airport": AIRPORT, "provider": provider(), "time": time.time(), "data": cache})
+            if net_error(e):
+                missing.append(kind)
+    # 只断了一边: 过几分钟单独补这一边, 越试越疏(2、4、8 … 最多 60 分钟)。两边都失败的由 run() 整轮重来
+    n = RETRY["n"] + 1 if when else 0
+    if when or ok:
+        RETRY.update(kinds=missing, n=n, at=time.time() + min(retry_after() * 2 ** min(n, 6), 3600))
+    else:
+        RETRY.update(kinds=[], n=0, at=0)
+    if ok or when:
+        save_cache(cache, when or time.time())
     STATE["error"] = "" if ok else err
     return ok
 
 
 def load_cache():
     """重启后接着用上次取的数据, 没过期就不重新取。返回 (cache, 取数时间)。"""
+    RETRY.update(kinds=[], n=0, at=0)
     c = load_json(CACHE_FILE, {})
     if (c.get("airport") != AIRPORT or c.get("provider", "airlabs") != provider() or not c.get("data")
             or time.time() - c.get("time", 0) > fetch_every()):
         return {}, 0
+    RETRY["kinds"] = list(c.get("missing") or [])  # 上次没取到的那一边, 启动后马上补
     return {k: (v[0], v[1]) for k, v in c.get("data", {}).items()}, c["time"]
 
 
@@ -831,6 +896,10 @@ def run(once=False):
                 ok = refresh(cache)
                 # 两边都失败: 过一会儿再试(AirLabs 2 分钟, aviationstack 30 分钟), 不等满一轮
                 last_fetch = time.time() if ok else time.time() - fetch_every() + retry_after()
+                STATE["status"] = "ok" if cache else "error"
+            elif RETRY["kinds"] and time.time() >= RETRY["at"]:
+                sync_state(ser, cache, last_fetch)
+                refresh(cache, tuple(RETRY["kinds"]), last_fetch)
                 STATE["status"] = "ok" if cache else "error"
             push(ser, cache)
             if once:

@@ -1,0 +1,3 @@
+# 航班牌(ESP32-C3 自带的 USB 口): 普通用户可以直接读写, 不用加 dialout 组、不用重新登录;
+# 并让 ModemManager 不要把它当成上网卡去探测。
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE="0666", ENV{ID_MM_DEVICE_IGNORE}="1"

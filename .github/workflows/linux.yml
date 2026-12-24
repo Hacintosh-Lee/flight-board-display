@@ -1,0 +1,113 @@
+# 打包 Linux 电脑端, 并在 Ubuntu(x86 / ARM)上真的装一遍、跑起来、升级、卸载; 再在别的发行版里试程序本身。
+# 改了相关文件、推 v* 标签或手动触发时运行; 打好的压缩包在运行结果的 Artifacts 里。
+name: linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths: ["flightboard_host/**", "tools/linux/**", ".github/workflows/linux.yml"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检查脚本
+        run: shellcheck -S warning tools/linux/*.sh
+      - run: bash tools/linux/build.sh
+      - run: tar tzf FlightBoard-linux.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlightBoard-linux
+          path: FlightBoard-linux.tar.gz
+
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    env:
+      D: /home/runner/.local/share/flightboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: FlightBoard-linux
+      - run: tar xzf FlightBoard-linux.tar.gz
+      - name: 假屏幕 + 假数据源
+        run: /usr/bin/python3 tools/linux/test_host.py FlightBoard-linux
+      - name: 安装
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          sudo loginctl enable-linger runner; sleep 2
+          systemctl --user show-environment >/dev/null
+          echo test-key > FlightBoard-linux/airlabs_key.txt
+          https_proxy=http://127.0.0.1:9 PATH=/usr/bin:$PATH ./FlightBoard-linux/install.sh
+          systemctl --user is-enabled flightboard
+          systemctl --user is-active flightboard
+          test "$(stat -c %a $D/airlabs_key.txt)" = 600
+          curl -sf --noproxy '*' http://127.0.0.1:8377/api/state | tee /dev/stderr | grep -q '"zh": "广州"'
+          curl -sf --noproxy '*' http://127.0.0.1:8377/ | wc -c
+          pid=$(systemctl --user show -p MainPID --value flightboard)
+          tr '\0' '\n' < /proc/$pid/environ | grep -q '^https_proxy=http://127.0.0.1:9'
+      - name: USB 口规则
+        run: |
+          ls -l /etc/udev/rules.d/70-flightboard.rules
+          if udevadm verify --help >/dev/null 2>&1; then udevadm verify /etc/udev/rules.d/70-flightboard.rules; fi
+      - name: 挂了自动拉起
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          kill -9 "$(systemctl --user show -p MainPID --value flightboard)"
+          for i in $(seq 25); do sleep 1; curl -sf --noproxy '*' http://127.0.0.1:8377/api/state >/dev/null && exit 0; done
+          exit 1
+      - name: 再装一遍(升级), 密钥和设置还在
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          rm FlightBoard-linux/airlabs_key.txt
+          echo PEK > $D/airport.txt
+          PATH=/usr/bin:$PATH ./FlightBoard-linux/install.sh
+          grep -q test-key $D/airlabs_key.txt
+          curl -sf --noproxy '*' http://127.0.0.1:8377/api/state | grep -q '"airport": "PEK"'
+      - name: 日志
+        if: always()
+        run: journalctl --user -u flightboard -n 30 --no-pager || sudo journalctl _UID=$(id -u) -n 30 --no-pager
+      - name: 卸载
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          $D/uninstall.sh
+          ! curl -sf --noproxy '*' http://127.0.0.1:8377/api/state
+          test ! -e /etc/udev/rules.d/70-flightboard.rules
+          test ! -e $D/host.py
+          test -e $D/airlabs_key.txt
+          ! systemctl --user is-enabled flightboard
+
+  distros:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:11", "fedora:latest", "archlinux:latest", "opensuse/tumbleweed"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: FlightBoard-linux
+      - name: 假屏幕测试 + 没有 systemd 时安装脚本能说清楚
+        run: |
+          tar xzf FlightBoard-linux.tar.gz
+          docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} sh -ec '
+            (command -v apt-get >/dev/null && apt-get update -q && apt-get install -yq python3) ||
+            (command -v dnf >/dev/null && dnf install -yq python3 util-linux) ||
+            (command -v pacman >/dev/null && pacman -Sy --noconfirm python) ||
+            zypper -nq install python3 util-linux
+            python3 --version
+            python3 tools/linux/test_host.py FlightBoard-linux
+            useradd -m u 2>/dev/null || true
+            su u -c "bash FlightBoard-linux/install.sh" | tee /tmp/o
+            grep -q "手动运行" /tmp/o
+          '

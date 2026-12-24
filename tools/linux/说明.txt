@@ -1,0 +1,17 @@
+航班牌电脑端 Linux 版
+
+适用: 带 Python 3.7 以上和 systemd 的 Linux(Ubuntu、Debian、Fedora、Arch、树莓派系统等), 不分 x86 / ARM。
+
+安装:
+  1. 解压: tar xzf FlightBoard-linux.tar.gz
+  2. 把数据源密钥文件(variflight_key.txt、airlabs_key.txt 或 aviationstack_key.txt, 里面一行密钥)
+     放进解压出来的 FlightBoard-linux 文件夹
+  3. 在这个文件夹里运行: ./install.sh     (不要加 sudo; 中间会问一次管理员密码, 用来开放 USB 口)
+  4. 插上航班牌, 浏览器打开 http://127.0.0.1:8377 选机场和语言
+
+以后开机自动在后台运行。应用菜单里的"航班牌"会打开控制页面。
+
+看日志:   journalctl --user -u flightboard -f
+重启:     systemctl --user restart flightboard
+升级:     解压新版, 再运行一次 ./install.sh, 密钥和设置会保留
+卸载:     ~/.local/share/flightboard/uninstall.sh          (加 --purge 连密钥和设置一起删)
