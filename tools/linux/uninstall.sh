@@ -11,7 +11,8 @@ if [ -f "$RULE" ]; then
   echo "删除 USB 口规则(需要管理员密码)"
   sudo rm -f "$RULE" && sudo udevadm control --reload-rules
 fi
-rm -rf "$DST/lib" "$DST/__pycache__"
+# 写全路径: 变量万一是空的也不会删到系统的 /lib
+rm -rf "$HOME/.local/share/flightboard/lib" "$HOME/.local/share/flightboard/__pycache__"
 rm -f "$DST"/{host.py,ui.html,airports.json,countries.json,flightboard.png,uninstall.sh}
 if [ "$1" = "--purge" ]; then
   rm -f "$DST"/{airlabs_key.txt,aviationstack_key.txt,variflight_key.txt,airport.txt,boards.json,cache.json,settings.json,sources.json,proxy.env}

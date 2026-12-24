@@ -21,7 +21,7 @@ fi
 echo "1/3 拷贝程序到 $DST"
 mkdir -p "$DST"
 cp "$SRC"/{host.py,ui.html,airports.json,countries.json,flightboard.png,uninstall.sh} "$DST/"
-rm -rf "$DST/lib"
+rm -rf "$HOME/.local/share/flightboard/lib"   # 写全路径: 变量万一是空的也不会删到 /lib
 cp -R "$SRC/lib" "$DST/lib"
 chmod +x "$DST/uninstall.sh"
 for k in airlabs_key.txt aviationstack_key.txt variflight_key.txt; do
