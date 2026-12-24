@@ -39,7 +39,9 @@ jobs:
           name: FlightBoard-linux
       - run: tar xzf FlightBoard-linux.tar.gz
       - name: 假屏幕 + 假数据源
-        run: /usr/bin/python3 tools/linux/test_host.py FlightBoard-linux
+        run: |
+          /usr/bin/python3 tools/linux/test_host.py FlightBoard-linux
+          /usr/bin/python3 tools/linux/test_ports.py FlightBoard-linux
       - name: 安装
         run: |
           export XDG_RUNTIME_DIR=/run/user/$(id -u)

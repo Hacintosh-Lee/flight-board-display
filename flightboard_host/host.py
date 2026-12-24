@@ -560,6 +560,14 @@ NOT_BOARDS = set()
 KNOWN_FILE = os.path.join(_HERE, "boards.json")
 
 
+# 别的程序正在用的板子(比如监控屏): 它断开重连时口会空出一两秒, 不能趁机去抢。
+# 见过被占用、或者写不进去的, 过一分钟再说; 三次都写不进去就当成不是航班牌。认出过的航班牌不受影响
+HOLD_OFF = 60
+SKIP_UNTIL = {}
+WRITE_FAILS = {}
+LAST_SEEN = {}
+
+
 def known_boards():
     return set(load_json(KNOWN_FILE, []))
 
@@ -588,27 +596,56 @@ def open_serial(dev):
 def open_board():
     forced = os.environ.get("FLIGHTBOARD_PORT")
     ports = [p for p in serial.tools.list_ports.comports() if is_usb_board(p)]
-    present = {p.serial_number for p in ports if p.serial_number}
-    NOT_BOARDS.intersection_update(present)  # 拔掉的就忘掉, 下次插上重新认
+    now = time.time()
+    for p in ports:
+        if p.serial_number:
+            LAST_SEEN[p.serial_number] = now
+    # 拔掉的就忘掉, 下次插上重新认。板子自己重启时口会消失几秒, 不算拔掉
+    for s in [s for s, t in LAST_SEEN.items() if now - t > 30]:
+        del LAST_SEEN[s]
+        NOT_BOARDS.discard(s)
+        SKIP_UNTIL.pop(s, None)
+        WRITE_FAILS.pop(s, None)
     sn = {p.device: p.serial_number for p in ports}
+    known = known_boards()
     cands = [forced] if forced else [p.device for p in ports if p.serial_number not in NOT_BOARDS]
     for dev in cands:
+        s = sn.get(dev)
+        stranger = not forced and s and s not in known
         if not forced and port_busy(dev):
+            if stranger:
+                SKIP_UNTIL[s] = now + HOLD_OFF
+            continue
+        if stranger and now < SKIP_UNTIL.get(s, 0):
             continue
         try:
             ser = open_serial(dev)
         except (serial.SerialException, OSError):
             continue
-        time.sleep(0.3)
-        for _ in range(3):  # 刚上电时板子可能还在启动
-            ident = ask(ser, "$?", "$ID,flightboard", 1.5)
-            if ident:
-                remember_board(sn.get(dev))
-                return ser, dev, ident
+        try:
+            time.sleep(0.3)
+            for _ in range(3):  # 刚上电时板子可能还在启动
+                ident = ask(ser, "$?", "$ID,flightboard", 1.5)
+                if ident:
+                    remember_board(s)
+                    WRITE_FAILS.pop(s, None)
+                    return ser, dev, ident
+        except (serial.SerialException, OSError) as e:
+            # 写不进去: 只跳过这一块, 接着看别的口
+            ser.close()
+            if stranger:
+                WRITE_FAILS[s] = WRITE_FAILS.get(s, 0) + 1
+                SKIP_UNTIL[s] = time.time() + HOLD_OFF
+                if WRITE_FAILS[s] >= 3:
+                    NOT_BOARDS.add(s)
+                    log("%s 一直写不进去(%s), 拔掉之前不再探测" % (dev, s))
+            else:
+                log("%s 没应答: %s" % (dev, e))
+            continue
         ser.close()
-        if not forced and sn.get(dev) and sn[dev] not in known_boards():
-            NOT_BOARDS.add(sn[dev])
-            log("%s 不是航班牌(%s), 拔掉之前不再探测" % (dev, sn[dev]))
+        if stranger:
+            NOT_BOARDS.add(s)
+            log("%s 不是航班牌(%s), 拔掉之前不再探测" % (dev, s))
     return None, None, None
 
 
