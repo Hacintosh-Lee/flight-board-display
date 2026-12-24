@@ -90,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["debian:11", "fedora:latest", "archlinux:latest", "opensuse/tumbleweed"]
+        image: ["python:3.7-slim", "debian:12", "fedora:latest", "archlinux:latest", "opensuse/tumbleweed"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -101,6 +101,7 @@ jobs:
         run: |
           tar xzf FlightBoard-linux.tar.gz
           docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} sh -ec '
+            command -v python3 >/dev/null ||
             (command -v apt-get >/dev/null && apt-get update -q && apt-get install -yq python3) ||
             (command -v dnf >/dev/null && dnf install -yq python3 util-linux) ||
             (command -v pacman >/dev/null && pacman -Sy --noconfirm python) ||
