@@ -546,10 +546,34 @@ def ask(ser, line, prefix, timeout=2.0):
     buf = b""
     while time.time() < end:
         buf += ser.read(256)
-        for ln in buf.decode(errors="replace").splitlines():
+        # 只认收完整的行: 一行应答可能分两次到, 半截的 $ID 里没有后面的 th/zht/ja, 会被当成不支持这些语种
+        for ln in buf.split(b"\n")[:-1]:
+            ln = ln.decode(errors="replace").strip()
             if ln.startswith(prefix):
                 return ln
     return None
+
+
+def commit(ser, kind, timeout=10.0):
+    """一个方向的航班发完了, 让屏幕换上。返回 True 换好了 / False 中间丢了行, 要重发 / None 一直没应答。
+    $E 后面紧跟着问一句 $?: 屏幕按顺序处理, 只答了 $? 就说明 $B 或 $E 丢了, 不用干等到超时。"""
+    ser.reset_input_buffer()
+    ser.write(("$E,%s\n$?\n" % kind).encode())
+    end, again = time.time() + timeout, time.time() + 3
+    buf, ok = b"", False
+    while time.time() < end:
+        buf += ser.read(256)
+        *lines, buf = buf.split(b"\n")
+        for ln in lines:
+            if ln.startswith(b"$OK,%s" % kind.encode()):
+                ok = True
+                end = min(end, time.time() + 1)  # 把 $? 的应答也收掉, 免得混进下一次
+            elif ln.startswith(b"$ID"):
+                return ok
+        if not ok and time.time() > again:
+            ser.write(b"$?\n")
+            again = time.time() + 3
+    return True if ok else None
 
 
 # 问过、确认不是航班牌的板子(按 USB 序列号即 MAC 记): 拔掉之前不再去碰。
@@ -787,18 +811,23 @@ def push(ser, cache):
     for kind, (scraped, lines) in cache.items():
         if not lines:
             continue
-        ser.write(("$B,%s,%d\n" % (kind, scraped)).encode())
-        for ln in lines:
-            # 最后一段是英文地名: 按三字码现查, 改了命名规则不用重新取数就生效
-            f = ln.split(",", 8)
-            if len(f) == 9 and place(f[5]):
-                f[8] = place(f[5])
-                ln = ",".join(f)
-            ser.write(encode(ln + "\n"))
-            time.sleep(0.004)
-        ack = ask(ser, "$E,%s" % kind, "$OK,%s" % kind, 10.0)  # 屏幕正在画页面时要等它画完
+        for _ in range(3):
+            ser.write(("$B,%s,%d\n" % (kind, scraped)).encode())
+            for ln in lines:
+                # 最后一段是英文地名: 按三字码现查, 改了命名规则不用重新取数就生效
+                f = ln.split(",", 8)
+                if len(f) == 9 and place(f[5]):
+                    f[8] = place(f[5])
+                    ln = ",".join(f)
+                ser.write(encode(ln + "\n"))
+                time.sleep(0.004)
+            ack = commit(ser, kind)  # 屏幕正在画页面时要等它画完
+            if ack is not False:
+                break
         if not ack:
             raise serial.SerialException("屏幕没应答")
+    # 语种再发一遍: 前面那句万一丢了, 不用等到下一轮推送才换过来。没丢的话屏幕不会重画
+    ser.write(("$C,%d\n" % LANGS.index(screen_lang())).encode())
 
 
 # 一轮里因为断线没取到的方向: kinds 哪几个, at 几点补取, n 补过几次
