@@ -52,6 +52,8 @@ FONTS = {
     "latin":  (("BarlowCondensed-SemiBold.ttf", {}), ("/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf", 0)),
     "thai":   (("NotoSansThaiLooped[wdth,wght].ttf", {"Weight": 450, "Width": 100}),
                ("/System/Library/Fonts/Supplemental/Thonburi.ttc", 0)),
+    "thai32": (("NotoSansThaiLooped[wdth,wght].ttf", {"Weight": 700, "Width": 100}),
+               ("/System/Library/Fonts/Supplemental/Thonburi.ttc", 0)),
 }
 # 开源字体和 macOS 字体的字面大小不一样, 按用途各给一个像素大小和基线(都是看效果图调出来的)
 # 键: (用途, 字号) -> (像素大小, 基线)
@@ -59,11 +61,13 @@ METRICS = {
     False: {("hz", 12): (12, 10.6), ("hz", 16): (15, 13.8), ("hz", 32): (30, 27.4),
             ("asc", 12): (10, 9.6), ("asc", 16): (13, 12.6), ("asc", 32): (26, 25.4),
             ("lat", 16): (17, 13.0), ("lat", 12): (14, 10.2),
-            ("th", 16): (13, 15.0), ("th", 12): (10, 12.0)},
+            ("th", 16): (13, 15.0), ("th", 12): (10, 12.0),
+            ("lat", 32): (33, 25.0), ("th", 32): (26, 30.0)},
     True: {("hz", 12): (12, 10.4), ("hz", 16): (15, 13.6), ("hz", 32): (30, 27.2),
            ("asc", 12): (10, 9.6), ("asc", 16): (13, 12.6), ("asc", 32): (26, 25.4),
            ("lat", 16): (17, 13), ("lat", 12): (13, 10),
-           ("th", 16): (13, 15.0), ("th", 12): (10, 12.0)},
+           ("th", 16): (13, 15.0), ("th", 12): (10, 12.0),
+           ("lat", 32): (33, 25.0), ("th", 32): (26, 30.0)},
 }
 
 
@@ -110,13 +114,13 @@ def c_array(name, data):
 # ---------------- 英文单词 ----------------
 # 地名、状态这些英文单词用窄体无衬线字(DIN Condensed Bold, 机场指示牌常见的那类), 按字母实际宽度排,
 # 比等宽的 Menlo 好认, 也放得下更长的地名。没有小写字母的(时间、航班号、三字码)仍用等宽字, 保证对齐。
-LAT_GW = {16: 12, 12: 10}
+LAT_GW = {16: 12, 12: 10, 32: 24}
 
 
-def latin():
-    lines = ["", "// 英文单词用的窄体: 95 个字符(0x20..0x7E), 字模宽 FB_LATx_GW, 高 = 字号; FB_LATx_ADV 字宽",
-             "#define FB_LAT_GW16 %d" % LAT_GW[16], "#define FB_LAT_GW12 %d" % LAT_GW[12]]
-    for size in (16, 12):
+def latin(sizes=(16, 12)):
+    lines = ["", "// 英文单词用的窄体: 95 个字符(0x20..0x7E), 字模宽 FB_LATx_GW, 高 = 字号; FB_LATx_ADV 字宽"]
+    lines += ["#define FB_LAT_GW%d %d" % (z, LAT_GW[z]) for z in sizes]
+    for size in sizes:
         px, base = metric("lat", size)
         f = font("latin", px)
         gw = LAT_GW[size]
@@ -145,8 +149,9 @@ def latin():
 # 编码 TIS-620: 字节 = 码位 - 0x0E00 + 0xA0; 序号 = 字节 - 0xA1 (0..90)。
 TH_MARKS = [0x0E31] + list(range(0x0E34, 0x0E3B)) + list(range(0x0E47, 0x0E4F))
 TH_HIGH = list(range(0x0E48, 0x0E4D))
-TH_GW = {16: 12, 12: 10}       # 字模宽
-TH_LIFT = {16: 3, 12: 2}       # 高位声调抬几行
+TH_GW = {16: 12, 12: 10, 32: 24}  # 字模宽
+TH_LIFT = {16: 3, 12: 2, 32: 6}  # 高位声调抬几行
+TH_EXTRA = {16: 4, 12: 4, 32: 8}  # 字模比字号高几行(32 号的上面多 6 行)
 
 
 def pack4(im):
@@ -160,14 +165,14 @@ def pack4(im):
     return bytes(out)
 
 
-def thai():
+def thai(sizes=(16, 12)):
     lines = ["", "// 泰文: 91 个码位(U+0E01..0E5B) + 5 个高位声调。字模宽 FB_TH_GW, 高 字号+4(上面多 3 行);",
              "// FB_THx_ADV: 字宽(符号为 0); FB_THx_INK: 墨迹右边缘(叠加符号时对齐用)",
-             "#define FB_TH_N 96", "#define FB_TH_GW16 %d" % TH_GW[16], "#define FB_TH_GW12 %d" % TH_GW[12]]
-    for size in (16, 12):
+             ] + (["#define FB_TH_N 96"] if 16 in sizes else []) + ["#define FB_TH_GW%d %d" % (z, TH_GW[z]) for z in sizes]
+    for size in sizes:
         px, base = metric("th", size)
-        f = font("thai", px)
-        gw, h = TH_GW[size], size + 4
+        f = font("thai32" if size == 32 else "thai", px)
+        gw, h = TH_GW[size], size + TH_EXTRA[size]
         cells, adv, ink = [], [], []
         for cp in list(range(0x0E01, 0x0E5C)) + TH_HIGH:
             high = len(cells) >= 91
@@ -214,6 +219,9 @@ def main():
     px, base = metric("hz", 32)
     out.append("#ifdef FB_WANT_HZ32")
     out.append(c_array("FB_HZ32", b"".join(render(c, font("hz32", px), 32, 32, base) for c in hanzi)))
+    # 登机口版状态色块里的大时间: 0~9 和冒号, 每格 28x36(冒号画的时候只取中间 14 列)
+    out.append(c_array("FB_DIG36", b"".join(render(c, font("mono32", 46), 28, 36, 34.5) for c in "0123456789:")))
+    out += latin((32,)) + thai((32,))  # 英文、泰文的大字目的地
     out.append("#endif")
     # ASCII
     for size in (12, 16, 32):

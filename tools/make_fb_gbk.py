@@ -92,6 +92,8 @@ STRINGS = {
     "S_G_CANCEL": "航班取消",
     "S_G_NEXT": "下一班",
     "S_G_WELCOME": "欢迎您",
+    "S_G_GATE": "登机口",
+    "S_G_OPEN": "再用浏览器打开",
     "S_M_CAL_SUB": "点不准的时候用",
     "S_NOTCONN": "未连接",
     "S_IDLE_HINT": "一段时间不操作会自动回到航班牌",
@@ -136,7 +138,7 @@ HKG 香港|MFM 澳门|TPE 台北桃园|TSA 台北松山|KHH 高雄|RMQ 台中
 NRT 东京成田|HND 东京羽田|KIX 大阪|NGO 名古屋|FUK 福冈|CTS 札幌|OKA 冲绳|SDJ 仙台|HIJ 广岛
 KOJ 鹿儿岛|KMQ 小松|OKJ 冈山|TAK 高松|NGS 长崎|FSZ 静冈|KIJ 新潟|TOY 富山|IBR 茨城|KMJ 熊本|MYJ 松山
 ICN 首尔仁川|GMP 首尔金浦|PUS 釜山|CJU 济州|TAE 大邱|CJJ 清州|MWX 务安
-SIN 新加坡|KUL 吉隆坡|PEN 槟城|BKI 亚庇|BKK 曼谷|DMK 曼谷廊曼|HKT 普吉|CNX 清迈|KBV 甲米|USM 苏梅
+SIN 新加坡|KUL 吉隆坡|PEN 槟城|BKI 亚庇|BKK 曼谷|DMK 曼谷廊曼|HKT 普吉|CNX 清迈|KBV 甲米|USM 苏梅|UBP 乌汶|PHY 碧差汶|PXR 素林
 SGN 胡志明|HAN 河内|DAD 岘港|CXR 芽庄|PQC 富国岛|PNH 金边|KTI 金边|REP 暹粒|SAI 暹粒|VTE 万象|LPQ 琅勃拉邦
 MNL 马尼拉|CEB 宿务|KLO 长滩岛|CGK 雅加达|DPS 巴厘岛|SUB 泗水|RGN 仰光|MDL 曼德勒
 DEL 德里|BOM 孟买|CCU 加尔各答|MAA 金奈|BLR 班加罗尔|CMB 科伦坡|MLE 马累|KTM 加德满都|DAC 达卡
@@ -323,6 +325,16 @@ TR = {
     "S_W_NOFL": ("No flights right now", "ยังไม่มีเที่ยวบิน"),
     "S_W_TAP": ("Tap screen for settings", "แตะหน้าจอเพื่อตั้งค่า"),
     "S_W_TAP_APT": ("Tap screen to change airport", "แตะหน้าจอเพื่อเปลี่ยนสนามบิน"),
+    # 登机口版
+    "S_G_EST": ("Estimated", "คาดว่าออก"),
+    "S_G_SCHED": ("Scheduled", "กำหนดออก"),
+    "S_G_DELAY": ("Delayed", "ล่าช้า"),
+    "S_G_BOARD": ("Boarding", "ขึ้นเครื่อง"),
+    "S_G_CANCEL": ("Cancelled", "ยกเลิก"),
+    "S_G_NEXT": ("Next", "ถัดไป"),
+    "S_G_WELCOME": ("Welcome to ", "ยินดีต้อนรับสู่"),
+    "S_G_GATE": ("Gate", "ประตูขึ้นเครื่อง"),
+    "S_G_OPEN": ("Then open in browser", "แล้วเปิดในเบราว์เซอร์"),
 }
 
 
@@ -353,6 +365,7 @@ JA = {
     # 登机口版
     "S_G_EST": "出発見込", "S_G_SCHED": "出発予定", "S_G_DELAY": "遅延", "S_G_BOARD": "搭乗中", "S_G_CANCEL": "欠航",
     "S_G_NEXT": "次の便", "S_G_WELCOME": "へようこそ",
+    "S_G_GATE": "搭乗口", "S_G_OPEN": "次にブラウザで開く",
 }
 
 
@@ -496,7 +509,7 @@ def main():
         lines.append(f"static const char {k}_T[] = {c_str(t)};  // {t}" if t != v else f"#define {k}_T {k}")
     lines += ["", "// 日文版(S_xxx_J), 登机口版的 Z() 用"]
     for k in STRINGS:
-        if k in JA and (k not in TR or k == "S_NOFLIGHT"):
+        if k in JA and (k not in TR or k == "S_NOFLIGHT" or k.startswith("S_G_")):
             lines.append(f"static const char {k}_J[] = {c_str(JA[k])};  // {JA[k]}")
     lines += ["", "// 五种语种: [0] 简体中文(GBK) [1] 英文 [2] 泰文(TIS-620) [3] 繁体中文(GBK) [4] 日文(GBK)。用法: T(S_DEP)"]
     for k, (en, th) in TR.items():

@@ -62,7 +62,12 @@ ascii_fold = g.fold
 CITY_FIX = {"New York City": "New York", "Washington, D.C.": "Washington"}
 # 维基数据里"服务城市"写的是所在地、不是大家叫的城市的几个: 按惯例改过来(英文、泰文)
 CITY_OVERRIDE = {"TPE": ("Taipei", "ไทเป"), "TSA": ("Taipei", "ไทเป"), "YNY": ("Yangyang", ""),
-                 "JRJ": ("Ruijin", "รุ่ยจิน"), "CRK": ("Clark", "คลาร์ก")}
+                 "JRJ": ("Ruijin", "รุ่ยจิน"), "CRK": ("Clark", "คลาร์ก"),
+                 # 泰国: 维基数据的泰文名带"直辖市"之类的行政前缀, 或者去前缀时切坏了
+                 "CEI": ("Chiang Rai", "เชียงราย"), "KBV": ("Krabi", "กระบี่"), "BFV": ("Buri Ram", "บุรีรัมย์"),
+                 "HGN": ("Mae Hong Son", "แม่ฮ่องสอน"), "HHQ": ("Hua Hin", "หัวหิน"), "TST": ("Trang", "ตรัง"),
+                 "KOP": ("Nakhon Phanom", "นครพนม"), "NST": ("Nakhon Si", "นครศรีธรรมราช"), "PXR": ("Surin", "สุรินทร์"),
+                 "LOE": ("Loei", "เลย"), "NNT": ("Nan", "น่าน")}
 
 
 def short_city(name):
@@ -249,7 +254,7 @@ HAND_JA = {}
 for _it in """
 NRT 東京成田|HND 東京羽田|KIX 大阪関西|ITM 大阪伊丹|UKB 神戸|NGO 名古屋中部|NKM 名古屋小牧|CTS 札幌千歳|OKD 札幌丘珠|OKA 沖縄那覇|FUK 福岡
 PEK 北京|PKX 北京大興|PVG 上海浦東|SHA 上海虹橋|CTU 成都双流|TFU 成都天府|JHG 西双版納|TPE 台北桃園|TSA 台北松山|HKG 香港|MFM マカオ
-ICN ソウル仁川|GMP ソウル金浦|CJU 済州|PUS 釜山|BKK バンコク|DMK ドンムアン|SGN ホーチミン|DPS バリ島|CGK ジャカルタ|KUL クアラルンプール
+ICN ソウル仁川|GMP ソウル金浦|CJU 済州|PUS 釜山|BKK バンコク|DMK ドンムアン|SGN ホーチミン|DPS バリ島|CGK ジャカルタ|KKC コーンケン|NNT ナーン|KUL クアラルンプール
 JFK ニューヨーク|EWR ニューアーク|LGA ラガーディア|IAD ワシントン|LHR ロンドン|CDG パリ|HNL ホノルル|GUM グアム|SPN サイパン|SYD シドニー|MEL メルボルン
 MNL マニラ|CEB セブ|MRU モーリシャス|FSZ 静岡|IBR 茨城|KLO ボラカイ島|REP シェムリアップ|SAI シェムリアップ|PNH プノンペン|KTI プノンペン KTI|DFW ダラス|MAA チェンナイ
 MWX 務安|PEN ペナン|MCY サンシャインコースト|UBN ウランバートル|HLD ハイラル|KHV ハバロフスク|DCA ワシントン DCA|OAK オークランド OAK|FLL フォートローダーデール

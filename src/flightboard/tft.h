@@ -13,7 +13,9 @@
 #include "thai.h"
 // 航司标志是各航司的商标, 不进仓库; 想要的话运行 tools/make_logos.py 自己生成。
 // 没有的时候固件照样能编译, 航班行里用彩色徽章(航司两字码)代替标志。
-#if __has_include("fb_logos.h")
+#if defined(FB_WANT_HZ32) && __has_include("fb_logos_hd.h")
+#include "fb_logos_hd.h"  // 登机口版: 左上角的大标志用 44x34 的高清图, 小标志由它缩一半
+#elif __has_include("fb_logos.h")
 #include "fb_logos.h"
 #else
 #define FB_LOGO_N 0
@@ -224,18 +226,18 @@ static const uint8_t *hanzi(int size, uint16_t code) {
 // ---------- 泰文 ----------
 // 排版在 thai.h(和串口屏共用)。泰文比汉字高, 往上多占 3 行, 多出来的行没有笔画就不画(不会盖掉上面的东西)。
 static void thaiText(int size, int x, int y, const char *s, int n, uint16_t fg) {
-  int h = size + 4;
+  int h = thRows(size), up = thUp(size);
   int pen = min(thaiCompose(size, s, n), TH_W);
   int X0 = max(x, clipX1), X1 = min(x + pen - 1, clipX2);
   if (X1 < X0) return;
   uint16_t lut[16];
   makeLut(fg, bgColor, lut);
   for (int r = 0; r < h; r++) {
-    int Y = y - 3 + r;
+    int Y = y - up + r;
     bool any = false;
     for (int c = 0; c < pen && !any; c++) any = thLine[r][c] != 0;
     // 字号以内的行照常画(带底色, 和汉字一致); 多出来的上下几行只画有笔画的
-    if ((r < 3 || r >= 3 + size) && !any) continue;
+    if ((r < up || r >= up + size) && !any) continue;
     if (Y < 0 || Y >= TFT_H) continue;
     for (int c = X0; c <= X1; c++) buf[c - X0] = lut[thLine[r][c - x]];
     window(X0, Y, X1 - X0 + 1, 1);
@@ -256,7 +258,7 @@ static bool wordy(const char *s, int n) {
 }
 
 static int latinWidth(int size, const char *s, int n) {
-  const uint8_t *adv = size == 16 ? FB_LAT16_ADV : FB_LAT12_ADV;
+  const uint8_t *adv = TH_PICK(size, FB_LAT, _ADV);
   int w = 0;
   for (int i = 0; i < n; i++) {
     uint8_t c = (uint8_t)s[i];
@@ -266,8 +268,8 @@ static int latinWidth(int size, const char *s, int n) {
 }
 
 static void latinText(int size, int x, int y, const char *s, int n, const uint16_t *lut) {
-  int gw = size == 16 ? FB_LAT_GW16 : FB_LAT_GW12, stride = (gw + 1) / 2;
-  const uint8_t *font = size == 16 ? FB_LAT16 : FB_LAT12, *adv = size == 16 ? FB_LAT16_ADV : FB_LAT12_ADV;
+  int gw = TH_PICK(size, FB_LAT_GW, ), stride = (gw + 1) / 2;
+  const uint8_t *font = TH_PICK(size, FB_LAT, ), *adv = TH_PICK(size, FB_LAT, _ADV);
   int w = min(latinWidth(size, s, n), 480);
   int X0 = max(x, clipX1), X1 = min(x + w - 1, clipX2);
   if (X1 < X0 || y < 0 || y + size > TFT_H) return;
@@ -293,10 +295,31 @@ static void latinText(int size, int x, int y, const char *s, int n, const uint16
   }
 }
 
+// 这段文字要不要按泰文排。登机口版在泰文画面里夹着英文小字, 纯英文仍用英文字体; 列表版整屏都走泰文排版
+static bool asThai(const char *s, int n) {
+  if (!thaiMode) return false;
+#ifdef GATE_SIGN
+  for (int i = 0; i < n; i++)
+    if ((uint8_t)s[i] >= 0xA1) return true;
+  return false;
+#else
+  return true;
+#endif
+}
+
+#ifdef FB_WANT_HZ32
+// 32 号大字的宽度: 泰文、带小写的英文按字宽排, 其余每字节 16
+static int bigWidth(const char *s) {
+  int n = strlen(s);
+  if (asThai(s, n)) return min(thaiWidth(32, s), TH_W);
+  return wordy(s, n) ? latinWidth(32, s, n) : 16 * n;
+}
+#endif
+
 // 屏幕上一段文字的宽度(和 text() 的画法一致)
 static int textWidth(int size, const char *s) {
   int n = strlen(s);
-  if (thaiMode) return thaiWidth(size, s);
+  if (asThai(s, n)) return thaiWidth(size, s);
   if (wordy(s, n)) return latinWidth(size, s, n);
   int w = 0;
   for (int i = 0; i < n; i++) {
@@ -307,10 +330,17 @@ static int textWidth(int size, const char *s) {
 
 // GBK 文字。size 12 或 16; 放大 2x2 的 16 号 ASCII 改用真正的 32 号字模, 不出锯齿。
 static void text(int size, int x, int y, const char *s, int n, uint16_t fg, int sx, int sy) {
+#ifdef GATE_SIGN
+  if (asThai(s, n)) {
+    thaiText(sx == 2 ? 32 : size, x, y, s, n, fg);
+    return;
+  }
+#else
   if (thaiMode && !(size == 16 && sx == 2)) {  // 顶栏的大时钟永远是数字, 不走泰文
     thaiText(size, x, y, s, n, fg);
     return;
   }
+#endif
   uint16_t lut[16];
   makeLut(fg, bgColor, lut);
   if (sx == 1 && sy == 1 && wordy(s, n)) {
@@ -318,6 +348,12 @@ static void text(int size, int x, int y, const char *s, int n, uint16_t fg, int 
     return;
   }
   bool big = size == 16 && sx == 2 && sy == 2;
+#ifdef FB_WANT_HZ32
+  if (big && wordy(s, n)) {
+    latinText(32, x, y, s, n, lut);
+    return;
+  }
+#endif
   for (int i = 0; i < n; i++) {
     uint8_t c = (uint8_t)s[i];
     if (c >= 0x81 && i + 1 < n) {
@@ -345,6 +381,26 @@ static void text(int size, int x, int y, const char *s, int n, uint16_t fg, int 
   }
 }
 
+#ifdef FB_WANT_HZ32
+// 登机口版的大时间 "08:54": 数字 28x36, 冒号只占 14 宽, 一共 126 宽
+static void bigTime(int x, int y, const char *s, int n, uint16_t fg) {
+  uint16_t lut[16];
+  makeLut(fg, bgColor, lut);
+  int l = clipX1, r = clipX2;
+  for (int i = 0; i < n; i++) {
+    if (s[i] == ':') {
+      clipX1 = max(l, x); clipX2 = min(r, x + 13);
+      glyph(x - 7, y, FB_DIG36 + 10 * 14 * 36, 28, 36, lut, 1, 1);
+      clipX1 = l; clipX2 = r;
+      x += 14;
+    } else if (s[i] >= '0' && s[i] <= '9') {
+      glyph(x, y, FB_DIG36 + (s[i] - '0') * 14 * 36, 28, 36, lut, 1, 1);
+      x += 28;
+    }
+  }
+}
+#endif
+
 // ---------- 航司图标 ----------
 // 按两字码找图标, 没有返回 -1
 static int findLogo(const char *code) {
@@ -354,6 +410,38 @@ static int findLogo(const char *code) {
   return -1;
 }
 
+#ifdef FB_LOGO_HD
+// 高清标志: k=2 原样画 44x34(四角圆一点), k=1 每 2x2 个像素取平均缩成 22x17
+static void logo(int x, int y, int idx, int k = 1) {
+  if (idx < 0 || idx >= FB_LOGO_N) return;
+  uint32_t o = pgm_read_dword(&FB_LOGO_OFF[idx]);
+  const uint8_t *pal8 = FB_LOGO_DATA + (o >> 1);
+  const bool rich = o & 1;
+  const uint8_t *px = pal8 + (rich ? 128 : 32);
+  auto at = [&](int c, int r) -> uint16_t {
+    int i = r * 44 + c;
+    uint8_t v = rich ? pgm_read_byte(px + i) : pgm_read_byte(px + i / 2);
+    if (!rich) v = (i & 1) ? (v & 15) : (v >> 4);
+    return (uint16_t)(pgm_read_byte(pal8 + v * 2) << 8 | pgm_read_byte(pal8 + v * 2 + 1));
+  };
+  const int s = k >= 2 ? 1 : 2, W = 44 / s, H = 34 / s;
+  for (int r = 0; r < H; r++) {
+    int e = min(r, H - 1 - r), inset = s == 2 ? (e == 0) : e == 0 ? 3 : e == 1 ? 2 : e == 2 ? 1 : 0;
+    int m = 0;
+    for (int c = inset; c < W - inset; c++) {
+      if (s == 1) { buf[m++] = be(at(c, r)); continue; }
+      int R = 0, G = 0, B = 0;
+      for (int j = 0; j < 4; j++) {
+        uint16_t v = at(c * 2 + (j & 1), r * 2 + (j >> 1));
+        R += v >> 11; G += (v >> 5) & 63; B += v & 31;
+      }
+      buf[m++] = be((uint16_t)(((R + 2) / 4) << 11 | ((G + 2) / 4) << 5 | (B + 2) / 4));
+    }
+    window(x + inset, y + r, m, 1);
+    SPI.writeBytes((const uint8_t *)buf, m * 2);
+  }
+}
+#else
 // 白底小牌。第一行和最后一行两端各少画 1 像素(放大时少画 k 像素), 四角就是圆的。k = 放大倍数(1 或 2)
 static void logo(int x, int y, int idx, int k = 1) {
   if (idx < 0 || idx >= FB_LOGO_N) return;
@@ -370,6 +458,8 @@ static void logo(int x, int y, int idx, int k = 1) {
     for (int j = 0; j < k; j++) SPI.writeBytes((const uint8_t *)buf, m * 2);
   }
 }
+
+#endif
 
 // ---------- 命令解释 ----------
 // 语法: NAME(arg,arg,'文字',...);  文字用单引号, GBK 的第二个字节不会撞上 ' , ; 这些符号
@@ -430,6 +520,9 @@ static void run(const char *p) {
     else if (!strcmp(name, "DS12") && str) text(12, a[0], a[1], str, strLen, COL(3), 1, 1);
     else if (!strcmp(name, "DS16") && str) text(16, a[0], a[1], str, strLen, COL(3), 1, 1);
     else if (!strcmp(name, "DSD") && str) text(a[0] == 12 ? 12 : 16, a[1], a[2], str, strLen, COL(6), a[4], a[5]);
+#ifdef FB_WANT_HZ32
+    else if (!strcmp(name, "TIME") && str) bigTime(a[0], a[1], str, strLen, COL(3));  // 登机口版自己加的命令
+#endif
     else if (!strcmp(name, "LOGO")) logo(a[0], a[1], a[2], na > 3 ? (int)a[3] : 1);  // 第 4 个参数: 放大倍数
     else if (!strcmp(name, "LANG")) thaiMode = a[0] == 2;   // TFT 版自己加的命令: 0 中 1 英 2 泰  // TFT 版自己加的命令, 串口屏没有
     // 其余(TPN 等串口屏专用命令)忽略

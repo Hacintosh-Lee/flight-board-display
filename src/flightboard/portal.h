@@ -60,6 +60,8 @@ input,select{width:100%;font:inherit;padding:12px;border:1px solid var(--line);b
 details{margin-top:20px}summary{color:var(--mute);font-size:13px;cursor:pointer}
 .go{margin-top:28px;width:100%;padding:14px;border:0;border-radius:12px;background:var(--acc);color:#fff;font:600 16px -apple-system,system-ui,sans-serif}
 .go:disabled{opacity:.5}.msg{text-align:center;color:var(--mute);font-size:14px;margin-top:14px;min-height:1.2em}
+body.gate{--bg:#0b0d12;--fg:#fff;--mute:#8a93a3;--line:#262c3a;--card:#141925;--acc:#ffc107}
+.gate .go{color:#111}.gate h1{display:flex;align-items:center;gap:12px}.gate h1:before{content:'\2192';background:#ffc107;color:#111;padding:0 12px 4px}
 </style></head><body><main>
 <h1 id=t></h1><div class=st id=st><span class=dot></span><span id=sx></span></div>
 <label id=lw></label><select id=ssid></select>
@@ -77,13 +79,14 @@ const TX=[
 {t:'航班牌',w:'WiFi',p:'密碼',a:'機場三字碼',l:'螢幕語言',k:'資料來源',go:'儲存',ok:'已連線 ',no:'未連線 WiFi',sc:'正在掃描…',bad:'找不到這個機場',sv:'已儲存，正在連線…',done:'已連線，螢幕馬上會更新',fail:'沒連上，檢查一下密碼',kh:'已填寫，留空不改',kn:'到 %s 免費申請',q:['免費檔每月 1000 次，約 2 小時更新一次','免費檔每月 100 次，約 16 小時更新一次','填 MCP Key，約 30 分鐘更新一次']},
 {t:'フライトボード',w:'WiFi',p:'パスワード',a:'空港コード（3文字）',l:'画面の言語',k:'データソース',go:'保存',ok:'接続済み ',no:'WiFi 未接続',sc:'スキャン中…',bad:'空港が見つかりません',sv:'保存しました。接続中…',done:'接続しました。まもなく画面が更新されます',fail:'接続できません。パスワードを確認してください',kh:'設定済み（空欄なら変更なし）',kn:'%s で無料登録',q:['無料プラン：月1000回、約2時間ごとに更新','無料プラン：月100回、約16時間ごとに更新','MCP Key を入力、約30分ごとに更新']}
 ];
+const GT=['登机口屏','Gate Sign','ป้ายประตูขึ้นเครื่อง','登機口螢幕','搭乗口サイン'];
 const SRC=['airlabs.co','aviationstack.com','cmcp.variflight.com'];
 const $=i=>document.getElementById(i);let S={},L=0,X=TX[0],P=0;
 // 机场时区现在比 UTC 快多少分钟(含夏令时): 板子从 aviationstack 记下时区名, 手机这边算; 没有就用手机自己的
 function tzo(){const d=new Date();d.setSeconds(0,0);if(S.tzn)try{const p=new Intl.DateTimeFormat('en-US',{timeZone:S.tzn,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).formatToParts(d),g=t=>+p.find(x=>x.type==t).value;
 return Math.round((Date.UTC(g('year'),g('month')-1,g('day'),g('hour'),g('minute'))-d.getTime())/60000)}catch(e){}return -d.getTimezoneOffset()}
 async function j(u,o){return (await fetch(u,o)).json()}
-function paint(){X=TX[L];$('t').textContent=X.t;$('lw').textContent=X.w;$('lp').textContent=X.p;$('la').textContent=X.a;
+function paint(){X=TX[L];$('t').textContent=S.gate?GT[L]:X.t;$('lw').textContent=X.w;$('lp').textContent=X.p;$('la').textContent=X.a;
 $('ll').textContent=X.l;$('lk').textContent=X.k;$('go').textContent=X.go;
 $('lkn').textContent=['AirLabs API key','aviationstack API key','飞常准 MCP Key'][P];$('vfb').textContent=L==1||L==2||L==4?'VariFlight':L==3?'飛常準':'飞常准';$('key').placeholder=(S.keys||[])[P]?X.kh:X.kn.replace('%s',SRC[P]);$('kq').textContent=X.q[P];
 document.querySelectorAll('#lang button').forEach(b=>b.classList.toggle('on',+b.dataset.v==L));
@@ -105,7 +108,7 @@ $('pass').value='';$('key').value='';
 for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,1500));try{S=await j('/api/state')}catch(e){continue}
 status();if(!chg||S.conn&&S.ssid==$('ssid').value){$('msg').textContent=X.done;break}if(i==19)$('msg').textContent=X.fail}
 $('go').disabled=false};
-(async()=>{S=await j('/api/state');L=S.lang;P=S.src;$('ja').hidden=!S.ja;$('apt').value=S.apt;$('kd').open=!S.keys[P];paint();scan()})();
+(async()=>{S=await j('/api/state');if(S.gate){document.body.className='gate';document.title='Gate Sign'}L=S.lang;P=S.src;$('ja').hidden=!S.ja;$('apt').value=S.apt;$('kd').open=!S.keys[P];paint();scan()})();
 </script></body></html>)HTML";
 
 static void sendJson(JsonDocument &d) {
@@ -125,6 +128,9 @@ static void webState() {
   d["lang"] = nameLang;
   d["ja"] = LANG_MAX >= 4;  // 这个版本有没有日文
   d["src"] = srcSel;
+#ifdef GATE_SIGN
+  d["gate"] = true;  // 设置页换成登机口的标题和黑黄配色
+#endif
   d["keys"][0] = alKey.length() > 0;  // 只说有没有, 不把密钥本身发出去
   d["keys"][1] = avKey.length() > 0;
   d["keys"][2] = vfKey.length() > 0;
@@ -238,7 +244,12 @@ static void webOther() {
 
 static void portalBegin() {
   uint64_t mac = ESP.getEfuseMac();
-  snprintf(apName, sizeof(apName), "FlightBoard-%02X%02X", (unsigned)((mac >> 32) & 0xFF),
+#ifdef GATE_SIGN  // 登机口屏的热点和设置页跟航班牌分开, 两块都开着时不会连错
+  const char *fmt = "GateSign-%02X%02X";
+#else
+  const char *fmt = "FlightBoard-%02X%02X";
+#endif
+  snprintf(apName, sizeof(apName), fmt, (unsigned)((mac >> 32) & 0xFF),
            (unsigned)((mac >> 40) & 0xFF));
   web.on("/", HTTP_GET, [] { web.send_P(200, "text/html; charset=utf-8", PAGE); });
   web.on("/api/state", HTTP_GET, webState);

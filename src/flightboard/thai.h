@@ -11,8 +11,19 @@ static inline bool thMark(uint16_t cp) { return cp == 0x0E31 || (cp >= 0x0E34 &&
 static inline bool thUpper(uint16_t cp) { return cp == 0x0E31 || (cp >= 0x0E34 && cp <= 0x0E37) || cp == 0x0E47 || cp == 0x0E4D; }
 static inline bool thTall(uint16_t cp) { return cp == 0x0E1B || cp == 0x0E1D || cp == 0x0E1F || cp == 0x0E2C; }
 
+// 字号对应的字模: 16 / 12, 登机口版另有 32(大字目的地)
+#ifdef FB_WANT_HZ32
+#define TH_PICK(size, name, tail) ((size) == 32 ? name##32##tail : (size) == 16 ? name##16##tail : name##12##tail)
+#define TH_ROWS 40
+#else
+#define TH_PICK(size, name, tail) ((size) == 16 ? name##16##tail : name##12##tail)
+#define TH_ROWS 20
+#endif
+static inline int thUp(int size) { return size == 32 ? 6 : 3; }              // 比字号往上多占几行
+static inline int thRows(int size) { return size + (size == 32 ? 8 : 4); }   // 字模一共几行
+
 static int thaiWidth(int size, const char *s, int n = -1) {
-  const uint8_t *adv = size == 16 ? FB_TH16_ADV : FB_TH12_ADV;
+  const uint8_t *adv = TH_PICK(size, FB_TH, _ADV);
   int w = 0;
   for (int i = 0; n < 0 ? s[i] != 0 : i < n; i++) {
     uint8_t b = (uint8_t)s[i];
@@ -22,11 +33,11 @@ static int thaiWidth(int size, const char *s, int n = -1) {
   return w;
 }
 
-static uint8_t thLine[20][TH_W];  // 一行泰文的灰度(0..15)
+static uint8_t thLine[TH_ROWS][TH_W];  // 一行泰文的灰度(0..15)
 
 static void thPut(int size, int idx, int gx) {
-  int gw = size == 16 ? FB_TH_GW16 : FB_TH_GW12, h = size + 4, stride = (gw + 1) / 2;
-  const uint8_t *g = (size == 16 ? FB_TH16 : FB_TH12) + (size_t)idx * stride * h;
+  int gw = TH_PICK(size, FB_TH_GW, ), h = thRows(size), stride = (gw + 1) / 2;
+  const uint8_t *g = TH_PICK(size, FB_TH, ) + (size_t)idx * stride * h;
   for (int r = 0; r < h; r++)
     for (int c = 0; c < gw; c++) {
       int X = gx + c;
@@ -39,26 +50,27 @@ static void thPut(int size, int idx, int gx) {
 
 // 把一段泰文排进 thLine(灰度 0..15), 返回宽度
 static int thaiCompose(int size, const char *s, int n) {
-  const uint8_t *adv = size == 16 ? FB_TH16_ADV : FB_TH12_ADV, *ink = size == 16 ? FB_TH16_INK : FB_TH12_INK;
+  const uint8_t *adv = TH_PICK(size, FB_TH, _ADV), *ink = TH_PICK(size, FB_TH, _INK);
   memset(thLine, 0, sizeof(thLine));
   int pen = 0, baseX = -1, baseInk = 0;
   uint16_t baseCp = 0;
   bool upper = false;
   auto mark = [&](int idx) {
     if (baseX < 0) return;
-    thPut(size, idx, baseX + baseInk - pgm_read_byte(&ink[idx]) - (thTall(baseCp) ? 2 : 0));
+    thPut(size, idx, baseX + baseInk - pgm_read_byte(&ink[idx]) - (thTall(baseCp) ? size / 8 + (size == 12) : 0));
   };
   for (int i = 0; i < n && pen < TH_W; i++) {
     uint8_t b = (uint8_t)s[i];
     if (b < 0x80) {  // 夹在泰文里的数字、空格、点: 用英文字模
       uint8_t c = (b < 0x20 || b > 0x7E) ? '?' : b;
       int cw = size / 2, stride = (cw + 1) / 2;
-      const uint8_t *g = size == 12 ? FB_ASC12 + (c - 0x20) * 3 * 12 : FB_ASC16 + (c - 0x20) * 4 * 16;
+      const uint8_t *g = TH_PICK(size, FB_ASC, ) + (c - 0x20) * stride * size;
       for (int r = 0; r < size; r++)
         for (int k = 0; k < cw && pen + k < TH_W; k++) {
           uint8_t v = pgm_read_byte(g + r * stride + k / 2);
           uint8_t a = (k & 1) ? (v & 15) : (v >> 4);
-          if (a > thLine[r + 3][pen + k]) thLine[r + 3][pen + k] = a;
+          uint8_t &d = thLine[r + thUp(size)][pen + k];
+          if (a > d) d = a;
         }
       pen += cw;
       baseX = -1;

@@ -39,7 +39,7 @@ def md5(path):
     return hashlib.md5(open(path, "rb").read()).hexdigest()
 
 
-def tile(path):
+def tile(path, W=W, H=H, PAD=PAD):
     try:
         im = Image.open(path).convert("RGBA")
     except Exception:
@@ -70,6 +70,49 @@ def tile(path):
     out = Image.new("RGB", (W, H), (255, 255, 255))
     out.paste(small, ((W - small.width) // 2, (H - small.height) // 2))
     return out
+
+
+HD_8BIT = 500  # 高清版里颜色最多的这么多家用 64 色, 其余 16 色
+
+
+def write_hd(logos):
+    """登机口版用的高清标志 include/fb_logos_hd.h: 44x34(小标志由固件现场缩一半), 调色板存放。
+    每家先是调色板(RGB565, 高字节在前), 再是像素: 16 色的每字节两个(高 4 位在左), 64 色的每字节一个。"""
+    def q(im, n):
+        p = im.quantize(n, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
+        # 白底必须是纯白, 不能被并进相近的浅色
+        return Image.composite(im, p, im.convert("L").point(lambda v: 255 if v >= 254 else 0))
+
+    def err(a, b):
+        return sum(x * x for px in ImageChops.difference(a, b).getdata() for x in px)
+
+    rows = [(c, im, q(im, 15)) for c, im in logos]
+    rank = sorted(range(len(rows)), key=lambda i: -err(rows[i][1], rows[i][2]))
+    rich = set(rank[:HD_8BIT])
+    data, off, flags = bytearray(), [], []
+    for i, (c, im, small) in enumerate(rows):
+        n = 64 if i in rich else 16
+        src = q(im, 63) if n == 64 else small
+        px = [((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3) for r, g, b in src.getdata()]
+        pal = sorted(set(px))
+        assert len(pal) <= n, (c, len(pal))
+        off.append(len(data))
+        flags.append(n == 64)
+        for v in pal + [0] * (n - len(pal)):
+            data += v.to_bytes(2, "big")
+        ix = [pal.index(v) for v in px]
+        data += bytes(ix) if n == 64 else bytes((a << 4) | b for a, b in zip(ix[::2], ix[1::2]))
+    out = ["// 由 tools/make_logos.py 生成, 不要手改。登机口版的高清标志 44x34, 调色板存放。",
+           "// 航司标志是各公司的商标, 仅用于在航班牌上辨认航司。", "#pragma once", "#include <Arduino.h>", "",
+           "#define FB_LOGO_HD 1", "#define FB_LOGO_N %d" % len(rows),
+           'static const char FB_LOGO_CODE[] PROGMEM = "%s";' % "".join(c for c, _ in logos),
+           "// 起始位置 << 1 | 是不是 64 色",
+           "static const uint32_t FB_LOGO_OFF[] PROGMEM = {%s};" % ",".join(str(o << 1 | f) for o, f in zip(off, flags)),
+           "static const uint8_t FB_LOGO_DATA[] PROGMEM = {"]
+    out += [",".join(map(str, data[i:i + 64])) + "," for i in range(0, len(data), 64)] + ["};"]
+    path = os.path.join(ROOT, "include", "fb_logos_hd.h")
+    open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
+    print("wrote %s: %d logos (%d KB)" % (os.path.normpath(path), len(rows), len(data) // 1024))
 
 
 def main():
@@ -128,7 +171,7 @@ def main():
     for paths in files.values():
         for p in paths:
             seen[md5(p)] = seen.get(md5(p), 0) + 1
-    got, missing = [], []
+    got, missing, hd = [], [], []
     for c in sorted(files):
         t = None
         for p in files[c]:
@@ -136,7 +179,11 @@ def main():
                 t = tile(p)
                 if t:
                     break
-        (got.append((c, t)) if t else missing.append(c))
+        if t:
+            got.append((c, t))
+            hd.append((c, tile(p, 44, 34, 2)))
+        else:
+            missing.append(c)
     out = ["// 由 tools/make_logos.py 生成, 不要手改。每个图标 %dx%d, RGB565, 白底。" % (W, H),
            "// 航司标志是各公司的商标, 仅用于在航班牌上辨认航司。",
            "#pragma once", "#include <Arduino.h>", "",
@@ -149,6 +196,7 @@ def main():
     out.append("};")
     path = os.path.join(ROOT, "include", "fb_logos.h")
     open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
+    write_hd(hd)
     # 一张总览图, 放大 3 倍方便肉眼检查
     cols, z = 32, 3
     sheet = Image.new("RGB", (cols * (W * z + 4) + 4, ((len(got) + cols - 1) // cols) * (H * z + 4) + 4), (13, 20, 36))
