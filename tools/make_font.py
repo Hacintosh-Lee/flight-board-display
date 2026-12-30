@@ -49,6 +49,7 @@ FONTS = {
     "hz32":   (("NotoSansSC[wght].ttf", {"Weight": 700}), ("/System/Library/Fonts/Hiragino Sans GB.ttc", 2)),
     "mono":   (("NotoSansMono[wdth,wght].ttf", {"Weight": 500, "Width": 100}), ("/System/Library/Fonts/Menlo.ttc", 0)),
     "mono32": (("NotoSansMono[wdth,wght].ttf", {"Weight": 700, "Width": 100}), ("/System/Library/Fonts/Menlo.ttc", 1)),
+    "mono24": (("NotoSansMono[wdth,wght].ttf", {"Weight": 600, "Width": 100}), ("/System/Library/Fonts/Menlo.ttc", 1)),
     "latin":  (("BarlowCondensed-SemiBold.ttf", {}), ("/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf", 0)),
     "thai":   (("NotoSansThaiLooped[wdth,wght].ttf", {"Weight": 450, "Width": 100}),
                ("/System/Library/Fonts/Supplemental/Thonburi.ttc", 0)),
@@ -115,24 +116,27 @@ def c_array(name, data):
 # 地名、状态这些英文单词用窄体无衬线字(DIN Condensed Bold, 机场指示牌常见的那类), 按字母实际宽度排,
 # 比等宽的 Menlo 好认, 也放得下更长的地名。没有小写字母的(时间、航班号、三字码)仍用等宽字, 保证对齐。
 LAT_GW = {16: 12, 12: 10, 32: 24}
+LAT_PAD = {12: (1, 1)}  # 12 号字的字模上、下各多一行: 不然 S D 的顶边和 g y p 的尾巴会被切掉
 
 
 def latin(sizes=(16, 12)):
-    lines = ["", "// 英文单词用的窄体: 95 个字符(0x20..0x7E), 字模宽 FB_LATx_GW, 高 = 字号; FB_LATx_ADV 字宽"]
+    lines = ["", "// 英文单词用的窄体: 95 个字符(0x20..0x7E), 字模宽 FB_LATx_GW, 高 = 字号(12 号的上下各多一行); FB_LATx_ADV 字宽"]
     lines += ["#define FB_LAT_GW%d %d" % (z, LAT_GW[z]) for z in sizes]
     for size in sizes:
         px, base = metric("lat", size)
+        up, down = LAT_PAD.get(size, (0, 0))
+        base, h = base + up, up + size + down
         f = font("latin", px)
         gw = LAT_GW[size]
         cells, adv = [], []
         for c in range(0x20, 0x7F):
-            im = Image.new("L", (gw + 6, size), 0)
+            im = Image.new("L", (gw + 6, h), 0)
             ImageDraw.Draw(im).text((0, base), chr(c), font=f, fill=255, anchor="ls")
             a = round(f.getlength(chr(c)))
             right = (im.getbbox() or (0, 0, 0, 0))[2]
             if right > gw:
-                im = im.crop((0, 0, right, size)).resize((gw, size), Image.LANCZOS)
-            cells.append(pack4(im.crop((0, 0, gw, size))))
+                im = im.crop((0, 0, right, h)).resize((gw, h), Image.LANCZOS)
+            cells.append(pack4(im.crop((0, 0, gw, h))))
             adv.append(min(gw, max(a, 1)) + (1 if size == 12 else 0))  # 小号字母挤, 多给 1 像素
         lines.append(c_array("FB_LAT%d" % size, b"".join(cells)))
         lines.append("static const uint8_t FB_LAT%d_ADV[] PROGMEM = {%s};" % (size, ",".join(map(str, adv))))
@@ -223,6 +227,8 @@ def main():
     out.append(c_array("FB_DIG36", b"".join(render(c, font("mono32", 46), 28, 36, 34.5) for c in "0123456789:")))
     out += latin((32,)) + thai((32,))  # 英文、泰文的大字目的地
     out.append("#endif")
+    # 竖屏顶栏的时钟: "-" 到 ":" 14 个字符, 每格 12x24
+    out.append(c_array("FB_CLK24", b"".join(render(chr(c), font("mono24", 20), 12, 24, 19.2) for c in range(0x2D, 0x3B))))
     # ASCII
     for size in (12, 16, 32):
         px, base = metric("asc", size)

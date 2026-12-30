@@ -142,7 +142,6 @@ static const Airline *findAirline(const char *fn) {
 #define COL_Y 35
 #define ROWS 11
 #define ROW_Y0 48
-#define ROW_H 22
 #define X_BADGE 3
 #define X_TIME 28
 #define X_FLIGHT 71
@@ -170,7 +169,12 @@ static const Airline *findAirline(const char *fn) {
 #endif
 #define FOOT_TOP (SH - 23)
 #ifdef VERT
-#define CLOCK_X (SW - 44)  // 竖屏的时钟用 16 号字, 和机场名一样大, 不抢眼
+#define ROW_Y(r) (ROW_Y0 + (r) * (FOOT_TOP - ROW_Y0) / ROWS)  // 各行铺满到底栏: 除不尽, 行高 22 和 23 交错
+#else
+#define ROW_Y(r) (ROW_Y0 + (r) * ROW_H)
+#endif
+#ifdef VERT
+#define CLOCK_X (SW - 64)  // 竖屏的时钟用 24 号字(每格 12 宽)
 #else
 #define CLOCK_X (SW - 84)
 #endif
@@ -562,7 +566,7 @@ static String clockCmd(bool full = false) {
   // 16 点阵放大 2x2 = 32px 高, 正好撑满顶栏(TFT 版把这条换成 32px 平滑字)
   String s = cmd("BOXF(%d,0,%d,%d,%d);SBC(%d);", CLOCK_X - 4, SW - 1, HDR_H - 1, C_HDR, C_HDR);
 #ifdef VERT
-  s += txt(16, CLOCK_X, 8, clk, C_WHITE);
+  s += cmd("CLK24(%d,4,'%s',%d);", CLOCK_X, clk, C_WHITE);
 #else
   s += cmd("DSD(16,%d,0,'%s',2,2,%d);", CLOCK_X, clk, C_WHITE);
 #endif
@@ -647,7 +651,11 @@ static void mqStopAll() {
 }
 #ifdef DUAL
 // 双屏: 左屏到达、右屏出发。两块屏共用一套绘制代码, 切屏时把"屏上现在画着什么"这些状态整体换进换出
+#ifdef DUAL_GATE  // 左屏换成登机口画面(出发表里最近的一班), 右屏照旧是出发
+#define DUAL_KIND(sc) 0
+#else
 #define DUAL_KIND(sc) ((sc) == 0 ? 1 : 0)
+#endif
 struct ScrState {
   int shownKind = -1, shownMin = -2, progStep = 0;
   bool needCls = true;
@@ -665,6 +673,31 @@ static void useScreen(int n) {
   memcpy(rowSig, i.rowSig, sizeof(rowSig)); footSig = i.footSig; memcpy(mq, i.mq, sizeof(mq));
   curScr = n;
   scr(cmd("SEL(%d);", n));
+}
+// 亮度比对画面: calScreen 分 8 条, 从上到下 100% 到 30%, 另一块全白
+static int calScreen = 0;
+static uint32_t calUntil = 0;
+static void drawCal() {
+  int was = curScr;
+  uint8_t keep[2] = {tft::dimPct[0], tft::dimPct[1]};
+  tft::setDim(0, 100);
+  tft::setDim(1, 100);
+  useScreen(1 - calScreen);
+  tft::fillRect(0, 0, TFT_W, TFT_H, 0xFFFF);
+  useScreen(calScreen);
+  for (int i = 0; i < 8; i++) {
+    int pct = 100 - i * 10;
+    char t[8];
+    snprintf(t, sizeof(t), "%d", pct);
+    tft::setDim(calScreen, pct);
+    tft::fillRect(0, i * 40, TFT_W, 40, 0xFFFF);
+    tft::bgColor = 0xFFFF;
+    tft::text(16, 6, i * 40 + 12, t, strlen(t), 0, 1, 1);
+  }
+  tft::bgColor = 0;
+  tft::setDim(0, keep[0]);
+  tft::setDim(1, keep[1]);
+  useScreen(was);
 }
 #endif
 #define ROW_MQ(r) mq[r].on
@@ -736,10 +769,15 @@ static void drawHeader(int kind) {
   int acc = accentOf(kind);
   const char *label = kind == 0 ? T(S_DEP) : T(S_ARR);
   // 出发/到达: 从顶到底的一整块强调色, 不用圆角胶囊
-  int bw = textW(16, label) + 20;
+#ifdef VERT
+  const int pad = LANGI == 1 ? 6 : 10;  // 竖屏的英文标题长, 色块两边收窄, 多留点地方给机场名
+#else
+  const int pad = 10;
+#endif
+  int bw = textW(16, label) + pad * 2;
   String s = cmd("BOXF(0,0,%d,%d,%d);", CLOCK_X - 5, HDR_H - 1, C_HDR);
   s += cmd("BOXF(0,0,%d,%d,%d);SBC(%d);", bw - 1, HDR_H - 1, acc, acc);
-  s += txt(16, 10, 8, label, C_INK);
+  s += txt(16, pad, 8, label, C_INK);
   s += cmd("SBC(%d);", C_HDR);
   int x = bw + 8;
   const char *city = localCity(airport);
@@ -787,9 +825,9 @@ static void drawHeader(int kind) {
   }
   s += txt(16, x, 8, airport, acc);
   x += 24 + 8;
-  // 中文、泰文模式下再配一行英文小字, 和真机场的双语大屏一样; 英文模式不重复
+  // 中文、日文模式下再配一行英文小字, 和真机场的双语大屏一样; 英文模式不重复, 泰文模式不要英文
   const char *en = kind == 0 ? "DEPARTURES" : "ARRIVALS";
-  if (LANGI != 1 && x + (int)strlen(en) * 6 <= CLOCK_X - 6) {  // 全大写, 按等宽字算
+  if (LANGI != 1 && LANGI != 2 && x + (int)strlen(en) * 6 <= CLOCK_X - 6) {  // 全大写, 按等宽字算
     s += langCmd(1);  // 这几个字母按英文画
     s += txt(12, x, 12, en, C_SOFT);
     s += langCmd(nameLang);
@@ -889,13 +927,13 @@ static String scrLogoCmd(int row, int x, int y, int idx) {
 #endif
 
 static String rowCmd(int row, int kind, const Flight *f) {
-  int y = ROW_Y0 + row * ROW_H;
+  int y = ROW_Y(row), rh = ROW_Y(row + 1) - y;
   int band = row % 2 ? C_ROW_B : C_ROW_A;
 #ifdef DISPLAY_TFT
   mq[row].prev = mq[row].on;
   mq[row].on = false;
 #endif
-  String s = cmd("BOXF(0,%d,%d,%d,%d);", y, SW - 1, y + ROW_H - 1, f ? band : C_BG);
+  String s = cmd("BOXF(0,%d,%d,%d,%d);", y, SW - 1, y + rh - 1, f ? band : C_BG);
   if (f) {
     // 已起飞/已到达的行整体压暗, 视线留给还没走的
     bool gone = f->st == 'D' || f->st == 'A' || f->st == 'C';
@@ -945,7 +983,7 @@ static String rowCmd(int row, int kind, const Flight *f) {
       int bg, fg;
       char st[20];
       statusStyle(f, bg, fg, st, sizeof(st));
-      if (bg >= 0) s += cmd("BOXF(%d,%d,%d,%d,%d);SBC(%d);", PILL_X1, y, SW - 1, y + ROW_H - 2, bg, bg);
+      if (bg >= 0) s += cmd("BOXF(%d,%d,%d,%d,%d);SBC(%d);", PILL_X1, y, SW - 1, y + rh - 2, bg, bg);
       // 带时间的状态("延误 21:20" / "Late 21:20"): 这一格只有 62 像素, 词和时间分开画, 中间只空 3 像素, 时间用等宽数字
       char *tm = strrchr(st, ' ');
       if (tm && strlen(tm + 1) == 5 && tm[3] == ':') {
@@ -989,7 +1027,7 @@ static String rowCmd(int row, int kind, const Flight *f) {
     int w = textW(16, st);
     // 状态: 异常的(延误、取消、登机)整列铺满这一行的高度, 一直到屏幕右边; 底下留 1 像素, 连着几行也分得开
     if (bg >= 0) {
-      s += cmd("BOXF(%d,%d,319,%d,%d);SBC(%d);", PILL_X1, y, y + ROW_H - 2, bg, bg);
+      s += cmd("BOXF(%d,%d,319,%d,%d);SBC(%d);", PILL_X1, y, y + rh - 2, bg, bg);
     }
     s += txt(16, PILL_X1 + (320 - PILL_X1 - w) / 2, ty, st, fg);
   }
@@ -998,8 +1036,8 @@ static String rowCmd(int row, int kind, const Flight *f) {
 
 // 扫描光标: 整行提亮 + 左侧一条强调色
 static String scanCmd(int row, int kind) {
-  int y = ROW_Y0 + row * ROW_H;
-  return cmd("BOXF(0,%d,%d,%d,%d);BOXF(0,%d,2,%d,%d);", y, SW - 1, y + ROW_H - 1, C_SCAN, y, y + ROW_H - 1,
+  int y = ROW_Y(row), rh = ROW_Y(row + 1) - y;
+  return cmd("BOXF(0,%d,%d,%d,%d);BOXF(0,%d,2,%d,%d);", y, SW - 1, y + rh - 1, C_SCAN, y, y + rh - 1,
              accentOf(kind));
 }
 
@@ -1096,7 +1134,7 @@ static void drawPage(int kind, int page) {
   drawFooter(kind, page, pagesOf(kind));
 }
 
-#ifdef GATE_SIGN
+#if defined(GATE_SIGN) || defined(DUAL_GATE)
 // ---------------- 登机口指示牌版 ----------------
 // 照机场登机口单航班屏的版式: 一块屏只放"这个口下一班要走的航班"。
 //   顶部: 航司标志 + 航班号(32 号)            航站楼
@@ -1130,11 +1168,14 @@ static void enPlace(const char *iata, const char *fallback, char *out, size_t n)
 // 登机口版的主文地名: 跟屏幕语种走(英文模式和没有当地译名的返回 nullptr, 主文就用英文); 去掉同城机场后缀的三字码
 static const char *gateCity(const char *iata) {
   const char *ja = nullptr;
+#ifdef GATE_SIGN
   if (nameLang == 1) return nullptr;
   if (nameLang == 2) {
     ja = fbPlace(iata, 2);
     if (ja && (uint8_t)ja[0] < 0xA1) return nullptr;  // 表里没有泰文名, 给的是英文
-  } else if (!IS_JA) return fbCityGbk(iata, ZH_TRAD);
+  } else
+#endif
+  if (!IS_JA) return fbCityGbk(iata, ZH_TRAD);
   else ja = fbCityJa(iata);
   static char b[28];
   if (!ja) return nullptr;
@@ -1162,6 +1203,7 @@ static void gateSend(int i, const String &s) {
   scr(s);
 }
 
+#ifdef GATE_SIGN
 // 五种语种都是: 主文用屏幕语种, 下面配英文小字; 英文模式没有第二行
 #define GL(k) (k##_L[LANGI])
 #define IS_EN (nameLang == 1)
@@ -1405,6 +1447,125 @@ static void drawGate() {
   gateFooter(airport, aptName);
   shownMin = curMinute();
 }
+#endif  // GATE_SIGN
+
+#ifdef DUAL_GATE
+// 双屏的左屏: 同样的内容重排成竖屏(240x320), 从上到下: 航班号 / 目的地 / 状态色块 / 下一班 / 欢迎语和时钟
+#define V_BOX_Y 132
+#define V_BOX_B 220
+#define V_NEXT_Y 229
+#define V_FOOT_Y 280
+static void drawGateV() {
+  const Flight *f = nullptr, *nx = nullptr;
+  for (int i = 0; i < visN[0]; i++) {
+    const Flight *c = &boards[0].f[visIdx[0][i]];
+    if (c->st == 'D' || c->st == 'A') continue;
+    if (!f) f = c;
+    else { nx = c; break; }
+  }
+  scr(langCmd(0));  // 这块屏的主文只用中文 / 日文; 画完换回来, 右屏可能是泰文
+  if (needCls) {
+    sendPalette();
+    scr("CLS(0);");
+    memset(gateSig, 0, sizeof(gateSig));
+    needCls = false;
+  }
+  char t[6], en[24];
+
+  // 顶部: 标志 + 航班号 + 航站楼
+  String s = cmd("BOXF(0,0,239,49,%d);BOXF(0,50,239,51,%d);SBC(%d);", C_BG, C_LINE, C_BG);
+  if (f) {
+    s += gateLogo(10, 8, f->fn, 2);
+    s += cmd("SBC(%d);", C_BG);
+    s += big(62, 9, f->fn, C_WHITE);
+    if (f->term[0]) {
+      char tm[4];
+      snprintf(tm, sizeof(tm), "T%s", f->term);
+      if (62 + bigW(f->fn) + 8 + bigW(tm) <= 230) s += big(230 - bigW(tm), 9, tm, C_DIM);
+    }
+  }
+  gateSend(0, s);
+
+  // 目的地 + 状态色块
+  s = cmd("BOXF(0,52,239,%d,%d);SBC(%d);", V_NEXT_Y - 1, C_BG, C_BG);
+  if (!f) {
+    s += txt(16, (SW - textW(16, Z(S_NOFLIGHT))) / 2, 124, Z(S_NOFLIGHT), C_SOFT);
+    s += txt(16, (SW - textW(16, "No flights")) / 2, 146, "No flights", C_DIM);
+  } else {
+    const int room = SW - 24;
+    const char *zh = gateCity(f->iata);
+    enPlace(f->iata, f->city, en, sizeof(en));
+    if (!zh) {
+      s += txt(textW(16, en) <= room ? 16 : 12, 12, 84, en, C_WHITE);
+    } else {
+      if (bigW(zh) <= room) s += big(12, 63, zh, C_WHITE);
+      else s += txt(textW(16, zh) <= room ? 16 : 12, 12, 76, zh, C_WHITE);
+      s += txt(textW(16, en) <= room ? 16 : 12, 12, 103, en, C_SOFT);
+    }
+    // 颜色规则和横屏的登机口版一样
+    int late = f->est ? (int)((int32_t)(f->est - f->sched) / 60) : 0;
+    int bg = C_AMBER;
+    const char *zl = Z(S_G_EST), *el = "Estimated";
+    uint32_t tm = f->est ? f->est : f->sched;
+    if (f->st == 'C') { bg = C_RED; zl = Z(S_G_CANCEL); el = "Cancelled"; tm = 0; }
+    else if (f->st == 'B') { bg = C_GREEN; zl = Z(S_G_BOARD); el = "Boarding"; }
+    else if (late >= LATE_MAJOR_MIN || f->st == 'L') { bg = C_ORANGE; zl = Z(S_G_DELAY); el = "Delayed"; }
+    else if (!f->est) { zl = Z(S_G_SCHED); el = "Scheduled"; }
+    s += cmd("CBOF(10,%d,229,%d,4,%d);SBC(%d);", V_BOX_Y, V_BOX_B, bg, bg);
+    int ty = tm ? V_BOX_Y + 9 : V_BOX_Y + 28;
+    s += txt(16, (SW - textW(16, zl)) / 2, ty, zl, C_INK);
+    s += txt(12, (SW - textW(12, el)) / 2, ty + 19, el, C_INK);
+    if (tm) {
+      hhmm(tm, t);
+      s += big(SW / 2 - 40, ty + 37, t, C_INK);
+    }
+  }
+  gateSend(1, s);
+
+  // 下一班: 一行小标题, 下面一行航班
+  s = cmd("BOXF(0,%d,239,%d,%d);", V_NEXT_Y, V_FOOT_Y - 1, C_BG);
+  if (nx) {
+    int y = V_NEXT_Y;
+    s += cmd("BOXF(0,%d,239,%d,%d);SBC(%d);", y, y + 43, C_ROW_A, C_ROW_A);
+    s += txt(12, 10, y + 4, Z(S_G_NEXT), C_DIM);
+    s += txt(12, 10 + textW(12, Z(S_G_NEXT)) + 6, y + 4, "Next", C_DIM);
+    s += gateLogo(10, y + 21, nx->fn, 1);
+    s += cmd("SBC(%d);", C_ROW_A);
+    s += txt(16, 38, y + 21, nx->fn, C_AMBER);
+    hhmm(nx->est ? nx->est : nx->sched, t);
+    int cx = 38 + textW(16, nx->fn) + 10, cr = 230 - 40 - 6;
+    const char *zh = gateCity(nx->iata);
+    if (!zh) { enPlace(nx->iata, nx->city, en, sizeof(en)); zh = en; }
+    s += cmd("CLIP(%d,%d);", cx, cr);  // 太长的外文地名截在时间左边, 不压到时间
+    if (textW(16, zh) <= cr - cx) s += txt(16, cx, y + 21, zh, C_WHITE);
+    else s += txt(12, cx, y + 24, zh, C_WHITE);
+    s += cmd("CLIP(0,%d);", SW - 1);
+    s += txt(16, 230 - 40, y + 21, t, C_WHITE);
+  }
+  gateSend(2, s);
+
+  // 底栏: 欢迎语 + 时钟
+  s = cmd("BOXF(0,%d,239,319,%d);SBC(%d);", V_FOOT_Y, C_HDR, C_HDR);
+  {
+    const char *zh = gateCity(airport);
+    String w = zh ? String(zh) + Z(S_JICHANG) + Z(S_G_WELCOME) : String(Z(S_G_WELCOME));
+    if (IS_JA && !zh) w = "\244\350\244\246\244\263\244\275";  // ようこそ
+    const int fw = 144;  // 右边是时钟
+    if (textW(12, w.c_str()) > fw && zh) w = String(zh) + Z(S_JICHANG);
+    s += txt(textW(16, w.c_str()) <= fw ? 16 : 12, 8, V_FOOT_Y + 5, w.c_str(), C_WHITE);
+    enPlace(airport, aptName, en, sizeof(en));
+    String e = String("Welcome to ") + en;
+    s += txt(12, 8, V_FOOT_Y + 23, textW(12, e.c_str()) <= fw ? e.c_str() : en, C_SOFT);
+    char clk[6] = "--:--";
+    uint32_t now = nowEpoch();
+    if (now) hhmm(now, clk);
+    s += big(236 - 80, V_FOOT_Y + 4, clk, C_AMBER);
+  }
+  gateSend(3, s);
+  scr(langCmd(nameLang));
+  shownMin = curMinute();
+}
+#endif
 #endif
 
 static int waitState = -1;  // 取数状态(F_*), 由 WiFi 取数那边更新
@@ -2958,6 +3119,27 @@ static void handleLine(char *line) {
     Serial.printf("$X,%c,%d,pw=%d\n", w, v, (int)WiFi.getTxPower());
   } else if (c == 'Z') {
     ESP.restart();
+#ifdef DUAL
+  } else if (c == 'Y') {
+    // 双屏亮度对齐: $Y,屏(0左1右),百分比(20~100) 存 flash; $Y,C,屏 那块屏显示分级色条、另一块全白, 用来比对; $Y,X 退出比对
+    const char *w = nextField(&p);
+    if (*w == 'C') {
+      calScreen = atoi(nextField(&p)) & 1;
+      calUntil = (millis() + 30 * 60000UL) | 1;
+      drawCal();
+      Serial.printf("$OK,Y,C,%d\n", calScreen);
+    } else {
+      if (*w == '0' || *w == '1') {
+        int n = *w - '0', v = atoi(nextField(&p));
+        v = constrain(v, 20, 100);  // constrain 是宏, 参数会算好几遍, 不能把 nextField 直接写进去
+        tft::setDim(n, v);
+        prefs.putUChar(n ? "dim1" : "dim0", v);
+      }
+      calUntil = 0;
+      needCls = dirty = true;
+      Serial.printf("$OK,Y,%d,%d\n", tft::dimPct[0], tft::dimPct[1]);
+    }
+#endif
   } else if (c == 'O') {
     // 屏幕倒着装的话转 180 度: $O,0 / $O,1, 存 flash
     uint8_t r = (uint8_t)(atoi(nextField(&p)) & 1);
@@ -3092,6 +3274,10 @@ void setup() {
   prefs.begin("fb", false);
   applyTz(prefs.getShort("tz", 480));
 #ifdef DISPLAY_TFT
+#ifdef DUAL
+  tft::setDim(0, constrain((int)prefs.getUChar("dim0", 100), 20, 100));
+  tft::setDim(1, constrain((int)prefs.getUChar("dim1", 100), 20, 100));
+#endif
   tft::begin(prefs.getUChar("rot", 0));
 #else
   Serial1.begin(SCR_BAUD, SERIAL_8N1, SCR_RX, SCR_TX);
@@ -3163,7 +3349,26 @@ void loop() {
 
   bool have = boards[0].n || boards[1].n;
 
+#ifdef DISPLAY_TFT
+  {
+    static uint32_t lastWake = 0;
+    static bool firstWake = true;
+    if (millis() - lastWake > 10000) {
+      lastWake = millis();
+      tft::rewake();
+      // 开机后第一次补发时整屏重画一遍: 屏要是这时才醒, 里面是花的
+      if (firstWake) needCls = dirty = true;
+      firstWake = false;
+    }
+  }
+#endif
+
 #ifdef DUAL
+  if (calUntil) {  // 正在比对亮度: 先不画航班
+    if ((int32_t)(millis() - calUntil) < 0) return;
+    calUntil = 0;
+    needCls = dirty = true;
+  }
   if (needCls) scrSt[1 - curScr].needCls = true;  // 命令要求整屏重画: 两块都要
   if (!have) {
     if (!waitingShown || dirty || millis() - lastDraw > 10000) {
@@ -3188,6 +3393,17 @@ void loop() {
     for (int sc = 0; sc < 2; sc++) {
       int k = DUAL_KIND(sc);
       useScreen(sc);
+#ifdef DUAL_GATE
+      if (sc == 0) {  // 登机口画面不翻页: 数据变了、分钟变了, 或者每 20 秒(起飞后要换下一班)重算一次
+        if (wasWait || d || needCls || curMinute() != shownMin || millis() - dLast[0] > 20000) {
+          if (wasWait) needCls = true;
+          computeVis(0);
+          drawGateV();
+          dLast[0] = millis() | 1;
+        }
+        continue;
+      }
+#endif
       bool turn = !dLast[sc] || millis() - dLast[sc] >= PAGE_MS;
       if (wasWait || d || turn) {
         if (wasWait) {

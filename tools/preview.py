@@ -166,7 +166,12 @@ class TftScreen(Screen):
             lgm = re.fullmatch(r"LOGO\((\d+),(\d+),(\d+)(?:,(\d+))?\);", one)
             lang = re.fullmatch(r"LANG\((\d+)\);", one)
             sel = re.fullmatch(r"SEL\((\d+)\);", one)
-            if sel:  # 双屏固件: 之后的命令画到第几块屏
+            clk = re.fullmatch(r"CLK24\((\d+),(\d+),'([^']*)',(\d+)\);", one)
+            if clk:  # 竖屏顶栏的时钟
+                for i, ch in enumerate(clk.group(3)):
+                    g = (ord(ch) - 0x2D) * 144
+                    self.glyph(int(clk.group(1)) + i * 12, int(clk.group(2)), self.arr["FB_CLK24"][g:g + 144], 12, 24, self.col(clk.group(4)), 1, 1)
+            elif sel:  # 双屏固件: 之后的命令画到第几块屏
                 if not hasattr(self, "imgs"):
                     self.imgs = [self.img, Image.new("RGB", (W, H))]
                 self.img = self.imgs[int(sel.group(1)) & 1]
@@ -259,24 +264,27 @@ class TftScreen(Screen):
 
     def latin(self, size, x, y, raw, fg):
         gw = 12 if size == 16 else 10
+        pad = 1 if size == 12 else 0  # 12 号字的字模上、下各多一行(和固件一致)
+        h = size + 2 * pad
         stride = (gw + 1) // 2
         data, adv = self.arr["FB_LAT%d" % size], self.arr["FB_LAT%d_ADV" % size]
         w = sum(adv[(b if 0x20 <= b < 0x7F else 63) - 0x20] for b in raw)
         w = min(w, W - x)
-        rows = [[0] * w for _ in range(size)]
+        rows = [[0] * w for _ in range(h)]
         pen = 0
         for b in raw:
             i = (b if 0x20 <= b < 0x7F else 63) - 0x20
-            for r in range(size):
+            for r in range(h):
                 for k in range(gw):
                     if pen + k >= w:
                         break
-                    v = data[i * stride * size + r * stride + k // 2]
+                    v = data[i * stride * h + r * stride + k // 2]
                     a = (v & 15) if k & 1 else (v >> 4)
                     rows[r][pen + k] = max(rows[r][pen + k], a)
             pen += adv[i]
-        for r in range(size):
-            self.glyph_alpha(x, y + r, rows[r], w, 1, fg)
+        for r in range(h):
+            if pad <= r < pad + size or any(rows[r]):
+                self.glyph_alpha(x, y - pad + r, rows[r], w, 1, fg)
         return x + w
 
     def glyph_alpha(self, x, y, alpha, w, h, fg):

@@ -34,7 +34,9 @@ static const uint16_t FB_LOGO_PX[1] PROGMEM = {0};
 #ifdef DUAL  // 两块屏共用 SCL/SDA/DC/RES/BLK, 各自一根片选: 0 号 GPIO7(左), 1 号 GPIO10(右)
 #define TFT_CS2 10
 #endif
+#ifndef TFT_HZ
 #define TFT_HZ 26000000
+#endif
 #ifdef PORTRAIT  // 竖放: 240 宽 320 高
 #define TFT_W 240
 #define TFT_H 320
@@ -54,7 +56,26 @@ static uint16_t buf[TFT_W];   // 一行像素, 已换成大端
 // 文字的横向裁剪范围: 滚动的地名只在自己那一栏里画, 出了栏的部分不画。CLIP(x1,x2); 设, 平时是整屏
 static int clipX1 = 0, clipX2 = TFT_W - 1;
 
+#ifdef DUAL
+static uint8_t curScreen = 0;
+// 两块屏的背光并在一根线上, 亮度不一样时没法单独调背光, 就把亮的那块画面按比例压暗。
+// 所有像素都经过 be(), 在这里按当前屏查表。100 = 原样
+static uint8_t dimPct[2] = {100, 100};
+static uint8_t dim5[2][32], dim6[2][64];
+static void setDim(int n, int pct) {  // pct 是看上去的亮度百分比, 换成像素值要开 2.2 次方
+  dimPct[n] = pct;
+  float k = powf(pct / 100.0f, 1 / 2.2f);
+  for (int i = 0; i < 32; i++) dim5[n][i] = (uint8_t)(i * k + 0.5f);
+  for (int i = 0; i < 64; i++) dim6[n][i] = (uint8_t)(i * k + 0.5f);
+}
+static inline uint16_t be(uint16_t c) {
+  if (dimPct[curScreen] != 100)
+    c = dim5[curScreen][c >> 11] << 11 | dim6[curScreen][(c >> 5) & 63] << 5 | dim5[curScreen][c & 31];
+  return (uint16_t)((c >> 8) | (c << 8));
+}
+#else
 static inline uint16_t be(uint16_t c) { return (uint16_t)((c >> 8) | (c << 8)); }
+#endif
 static inline void wcmd(uint8_t c) {
   digitalWrite(TFT_DC, LOW);
   SPI.transfer(c);
@@ -83,7 +104,6 @@ static void fillRect(int x, int y, int w, int h, uint16_t c) {
 }
 
 #ifdef DUAL
-static uint8_t curScreen = 0;
 static void sel(int n) {  // 之后的命令发给哪块屏
   curScreen = n & 1;
   digitalWrite(TFT_CS, curScreen ? HIGH : LOW);
@@ -108,6 +128,26 @@ static void setRotation(uint8_t r) {
   sel(was);
 #else
   setRotation1(r);
+#endif
+}
+
+// 补发一遍点亮命令: 开机那次初始化屏没收到(供电慢、接触抖了一下)时, 不用重新插电也能亮。
+// 已经亮着的屏收到这些没有变化, 不闪
+static void rewake1() {
+  wcmd(0x11); delay(6);
+  wcmd(0x3A); SPI.transfer(0x55);
+  setRotation1(rotation);
+  wcmd(0x21);
+  wcmd(0x13);
+  wcmd(0x29);
+}
+static void rewake() {
+#ifdef DUAL
+  uint8_t was = curScreen;
+  for (int n = 0; n < 2; n++) { sel(n); rewake1(); }
+  sel(was);
+#else
+  rewake1();
 #endif
 }
 
@@ -275,20 +315,28 @@ static void latinText(int size, int x, int y, const char *s, int n, const uint16
   if (X1 < X0 || y < 0 || y + size > TFT_H) return;
   // 一行一行合成: 字模比字宽宽一点, 相邻字母的笔画取最大值叠起来
   static uint8_t row[480];
-  window(X0, y, X1 - X0 + 1, size);
-  for (int r = 0; r < size; r++) {
+  const int pad = size == 12 ? 1 : 0, h = size + 2 * pad;  // 12 号字的字模上、下各多一行, 放 S D 的顶边和 g y p 的尾巴
+  for (int r = 0; r < h; r++) {
     memset(row, 0, w);
     int pen = 0;
     for (int i = 0; i < n && pen < w; i++) {
       uint8_t c = (uint8_t)s[i];
       int idx = (c < 0x20 || c > 0x7E ? '?' : c) - 0x20;
-      const uint8_t *g = font + (size_t)idx * stride * size + r * stride;
+      const uint8_t *g = font + (size_t)idx * stride * h + r * stride;
       for (int k = 0; k < gw && pen + k < w; k++) {
         uint8_t v = pgm_read_byte(g + k / 2);
         uint8_t a = (k & 1) ? (v & 15) : (v >> 4);
         if (a > row[pen + k]) row[pen + k] = a;
       }
       pen += pgm_read_byte(&adv[idx]);
+    }
+    if (r < pad || r >= pad + size) {  // 多出来的行空着就不画, 免得盖住旁边的东西
+      int k = 0, yy = y - pad + r;
+      while (k < w && !row[k]) k++;
+      if (k == w || yy < 0 || yy >= TFT_H) continue;
+      window(X0, yy, X1 - X0 + 1, 1);
+    } else if (r == pad) {
+      window(X0, y, X1 - X0 + 1, size);
     }
     for (int k = X0; k <= X1; k++) buf[k - X0] = lut[row[k - x]];
     SPI.writeBytes((const uint8_t *)buf, (X1 - X0 + 1) * 2);
@@ -326,6 +374,14 @@ static int textWidth(int size, const char *s) {
     if ((uint8_t)s[i] >= 0x81 && i + 1 < n) { w += size; i++; } else w += size / 2;
   }
   return w;
+}
+
+// 竖屏顶栏的时钟 "14:32": 每格 12x24
+static void clock24(int x, int y, const char *s, int n, uint16_t fg) {
+  uint16_t lut[16];
+  makeLut(fg, bgColor, lut);
+  for (int i = 0; i < n; i++, x += 12)
+    if (s[i] >= '-' && s[i] <= ':') glyph(x, y, FB_CLK24 + (s[i] - '-') * 6 * 24, 12, 24, lut, 1, 1);
 }
 
 // GBK 文字。size 12 或 16; 放大 2x2 的 16 号 ASCII 改用真正的 32 号字模, 不出锯齿。
@@ -519,6 +575,7 @@ static void run(const char *p) {
     else if (!strcmp(name, "CIRF")) circle(a[0], a[1], a[2], COL(3), true);
     else if (!strcmp(name, "DS12") && str) text(12, a[0], a[1], str, strLen, COL(3), 1, 1);
     else if (!strcmp(name, "DS16") && str) text(16, a[0], a[1], str, strLen, COL(3), 1, 1);
+    else if (!strcmp(name, "CLK24") && str) clock24(a[0], a[1], str, strLen, COL(3));  // TFT 版自己加的命令
     else if (!strcmp(name, "DSD") && str) text(a[0] == 12 ? 12 : 16, a[1], a[2], str, strLen, COL(6), a[4], a[5]);
 #ifdef FB_WANT_HZ32
     else if (!strcmp(name, "TIME") && str) bigTime(a[0], a[1], str, strLen, COL(3));  // 登机口版自己加的命令
