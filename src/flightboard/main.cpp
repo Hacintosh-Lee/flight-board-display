@@ -227,6 +227,16 @@ static char apName[24] = "FlightBoard";
 static char airport[4] = DEFAULT_AIRPORT;
 static char aptName[21] = "";
 static uint8_t nameLang = 0;   // 屏幕语种: 0 简体中文 / 1 英文 / 2 泰文(只有 TFT 彩屏能显示) / 3 繁体中文 / 4 日文(只有彩屏固件); 电脑端 $C 设置, 存 flash
+#ifdef GATE_SIGN
+static uint8_t gateKind = 0;   // 登机口版放哪个方向: 0 出发 / 1 到达; 电脑端 $W 或手机设置页切换, 存 flash
+static void setGateKind(uint8_t v) {
+  v = v ? 1 : 0;
+  if (v == gateKind) return;
+  gateKind = v;
+  prefs.putUChar("gk", v);
+  dirty = true;  // 各块按指纹重画, 不用整屏清
+}
+#endif
 // 界面文字按语种取: T(S_DEP) -> 出发 / Departures / ขาออก
 #define LANGI (nameLang)
 #define ZH_TRAD (nameLang == 3)
@@ -1305,7 +1315,8 @@ static void drawGateWaiting(const char *l1, const char *l2, bool setup, bool bad
 }
 
 static void drawGate() {
-  // 整个机场出发表里接下来最近要起飞的一班, 和它后面一班(不分登机口)
+  // 整个机场出发表(切到"到达"时是到达表)里接下来最近的一班, 和它后面一班(不分登机口)
+  const bool arr = gateKind == 1;
   const Flight *f = nullptr, *nx = nullptr;
 #ifdef GATE_STATIC
   // 固定画面(不再联网取数): 浦东出发, 取自电脑端缓存的接下来几小时航班; 按时钟显示还没走的第一班和下一班
@@ -1348,18 +1359,19 @@ static void drawGate() {
   f = &sf[k], nx = k2 < sn ? &sf[k2] : nullptr;
   const char *airport = "PVG", *aptName = "";
 #else
-  // 按实际(预计)起飞时间挑, 不按计划时间: 晚点几小时的航班不会一直占着屏; 已起飞、已取消、过点的都跳过
+  // 按实际(预计)时间挑, 不按计划时间: 晚点几小时的航班不会一直占着屏; 已起飞/已到达、已取消、过点的都跳过
+  const Board &gb = boards[gateKind];
   const uint32_t gnow = nowEpoch();
-  auto depAt = [](const Flight *c) { return c->est ? c->est : c->sched; };
-  // 同一分钟起飞的只显示排在最前的一班, 其余隐藏; "下一班"是这个时间之后的第一班
+  auto goAt = [](const Flight *c) { return c->est ? c->est : c->sched; };
+  // 同一分钟的只显示排在最前的一班, 其余隐藏; "下一班"是这个时间之后的第一班
   for (int pass = 0; pass < 2; pass++)
-    for (int i = 0; i < boards[0].n; i++) {
-      const Flight *c = &boards[0].f[i];
+    for (int i = 0; i < gb.n; i++) {
+      const Flight *c = &gb.f[i];
       if (c->st == 'D' || c->st == 'A' || c->st == 'C') continue;
-      if (gnow && depAt(c) + 60 <= gnow) continue;  // 起飞那一分钟还留着
-      if (pass && (!f || depAt(c) / 60 <= depAt(f) / 60)) continue;
+      if (gnow && goAt(c) + 60 <= gnow) continue;  // 起飞(落地)那一分钟还留着
+      if (pass && (!f || goAt(c) / 60 <= goAt(f) / 60)) continue;
       const Flight *&b = pass ? nx : f;
-      if (!b || depAt(c) / 60 < depAt(b) / 60) b = c;
+      if (!b || goAt(c) / 60 < goAt(b) / 60) b = c;
     }
 #endif
   gateReset();
@@ -1393,6 +1405,11 @@ static void drawGate() {
     for (int i = 0; i < 2; i++) { mq[i].prev = mq[i].on; mq[i].on = false; }
     const char *main = zh ? zh : en;  // 主文大字; 放不下就滚动, 不缩小
     const char *sub = zh ? en : strcmp(en, f->iata) ? f->iata : "";  // 主文已经是英文: 第二行放三字码
+    String from;
+    if (arr && sub[0]) {  // 到达: 大字是从哪儿来的, 第二行写明 From
+      from = String("From ") + sub;
+      sub = from.c_str();
+    }
     int y = sub[0] ? 76 : 91;
     s += bigW(main) <= room ? big(12, y, main, C_WHITE) : mqStart(0, 12, xr, y, main, C_WHITE, C_BG, true);
     if (sub[0]) s += textW(16, sub) <= room ? txt(16, 12, 118, sub, C_SOFT) : mqStart(1, 12, xr, 118, sub, C_SOFT, C_BG);
@@ -1400,12 +1417,12 @@ static void drawGate() {
     // 状态色块: 平时黄色"预计出发"; 晚 30 分钟以上橙色"航班延误"; 登机绿色; 取消红色
     int late = f->est ? (int)((int32_t)(f->est - f->sched) / 60) : 0;
     int bg = C_AMBER;
-    const char *zl = GL(S_G_EST), *el = "Estimated";
+    const char *zl = arr ? GL(S_G_EST_A) : GL(S_G_EST), *el = "Estimated";
     uint32_t tm = f->est ? f->est : f->sched;
     if (f->st == 'C') { bg = C_RED; zl = GL(S_G_CANCEL); el = "Cancelled"; tm = 0; }
     else if (f->st == 'B') { bg = C_GREEN; zl = GL(S_G_BOARD); el = "Boarding"; }
     else if (late >= LATE_MAJOR_MIN || f->st == 'L') { bg = C_ORANGE; zl = GL(S_G_DELAY); el = "Delayed"; }
-    else if (!f->est) { zl = GL(S_G_SCHED); el = "Scheduled"; }
+    else if (!f->est) { zl = arr ? GL(S_G_SCHED_A) : GL(S_G_SCHED); el = "Scheduled"; }
     int cx = (G_BOX_X + SW) / 2;
     s += cmd("BOXF(%d,%d,%d,%d,%d);SBC(%d);", G_BOX_X, G_MID_Y, SW - 1, G_MID_B, bg, bg);
     int ty = G_MID_Y + (tm ? 7 : 28) + (IS_EN ? 6 : 0);
@@ -3010,16 +3027,23 @@ static void handleLine(char *line) {
   char *p = line[2] == ',' ? line + 3 : nullptr;
 
   if (c == '?') {
+#ifdef GATE_SIGN  // 登机口版: 告诉电脑现在放的是出发还是到达(有这一项, 控制页才出切换按钮)
+#define GATE_ID ",gk=%d"
+#define GATE_ARG , gateKind
+#else
+#define GATE_ID ""
+#define GATE_ARG
+#endif
 #ifdef DISPLAY_TFT
     const int tftScreen = 1;
 #else
     const int tftScreen = 0;
 #endif
-    Serial.printf("$ID,flightboard,2,wifi=%d,ip=%s,dep=%d,arr=%d,key=%d,apt=%s,tft=%d,al=%d,ap=%d,th=1,zht=1" LANG_ID ",src=%d,av=%d,vf=%d\n",
+    Serial.printf("$ID,flightboard,2,wifi=%d,ip=%s,dep=%d,arr=%d,key=%d,apt=%s,tft=%d,al=%d,ap=%d,th=1,zht=1" LANG_ID ",src=%d,av=%d,vf=%d" GATE_ID "\n",
                   wifiSsid.length() ? (WiFi.status() == WL_CONNECTED ? 2 : 1) : 0,
                   WiFi.localIP().toString().c_str(), boards[0].n, boards[1].n,
                   curKey().length() ? 1 : 0, airport, tftScreen, alKey.length() ? 1 : 0, apOn ? 1 : 0, srcSel,
-                  avKey.length() ? 1 : 0, vfKey.length() ? 1 : 0);
+                  avKey.length() ? 1 : 0, vfKey.length() ? 1 : 0 GATE_ARG);
     Serial.printf("$FD,D=%s,A=%s,next=%ld,now=%u\n", fetchDiag[0], fetchDiag[1],
                   (long)((int32_t)(nextFetchMs - millis()) / 1000), (unsigned)nowEpoch());
   } else if (c == 'T') {
@@ -3074,6 +3098,12 @@ static void handleLine(char *line) {
       needCls = true;  // 地名全变了, 整屏重画
       dirty = true;
     }
+#ifdef GATE_SIGN
+  } else if (c == 'W') {
+    // 登机口版放哪个方向: $W,0 出发 / $W,1 到达
+    setGateKind(p && *p == '1');
+    Serial.printf("$GK,%d\n", gateKind);
+#endif
   } else if (c == 'L') {
     // 机场的英文城市名(电脑端每次推送都带), 变了才存
     char nm[sizeof(aptName)];
@@ -3297,6 +3327,9 @@ void setup() {
   strlcpy(aptName, prefs.getString("aname", "").c_str(), sizeof(aptName));
   nameLang = prefs.getUChar("lang", 0);
   if (nameLang > LANG_MAX) nameLang = 1;  // 别的版本存的语种, 这个版本没有: 用英文
+#if defined(GATE_SIGN) && !defined(GATE_STATIC)
+  gateKind = prefs.getUChar("gk", 0) ? 1 : 0;
+#endif
 #ifdef GATE_STATIC
   applyTz(480);
   nameLang = 0;
@@ -3444,7 +3477,7 @@ void loop() {
   }
 
 #ifdef GATE_SIGN
-  // 登机口版: 不翻页。数据变了、分钟变了, 或者每 20 秒(航班起飞后要换下一班)重算一次
+  // 登机口版: 不翻页。数据变了、分钟变了, 或者每 20 秒(航班起飞、落地后要换下一班)重算一次
   if (waitingShown || dirty || curMinute() != shownMin || millis() - lastDraw > 20000) {
     if (waitingShown) needCls = true;
     waitingShown = false;

@@ -35,8 +35,11 @@
   h1.swap { animation: swap .35s ease-out; }   /* 换机场时标题轻轻落下来 */
   @keyframes swap { from { opacity: 0; transform: translateY(-6px); } }
 
-  #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #status { display: flex; align-items: center; gap: 8px; margin: 6px 0 22px; color: var(--soft); min-height: 21px;
+  /* 状态一行; 接的是登机口屏时, 右边多一个 出发/到达 开关 */
+  .sub { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0 22px; min-height: 28px; }
+  .seg[hidden] { display: none; }
+  #status { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status { display: flex; align-items: center; gap: 8px; color: var(--soft); min-height: 21px;
             font-variant-numeric: tabular-nums; }
   #status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
   #status.bad::before { background: var(--bad); }
@@ -78,7 +81,7 @@
     <h1 id="name">&nbsp;</h1>
     <div class="seg" id="lang"><button data-lang="zh">中</button><button data-lang="en">EN</button><button data-lang="th">ไทย</button><button data-lang="zht">繁</button><button data-lang="ja">日</button></div>
   </header>
-  <div id="status"></div>
+  <div class="sub"><div id="status"></div><div class="seg" id="gate" hidden><button data-k="0"></button><button data-k="1"></button></div></div>
   <div class="bar">
     <input id="q" autofocus autocomplete="off" spellcheck="false">
     <select id="country"></select>
@@ -95,15 +98,15 @@
 const $ = id => document.getElementById(id);
 const COMMON = ["CAN","PEK","PVG","SZX","CTU","XIY","HKG","NRT","ICN","SIN","BKK","SYD","MEL","DXB","LHR","CDG","FRA","JFK","LAX"];
 const TEXT = {
-  zh: {src: "数据源", search: "搜索机场", common: "常用", loading: "正在获取航班…", offline: "屏幕未连接", down: "后台没有运行",
+  zh: {gate: ["出发", "到达"], src: "数据源", search: "搜索机场", common: "常用", loading: "正在获取航班…", offline: "屏幕未连接", down: "后台没有运行",
        error: "没有取到航班", ok: (d, a, t) => `${d} 出发 · ${a} 到达 · ${t} 更新`},
-  en: {src: "Data source", search: "Search airports", common: "Popular", loading: "Loading flights…", offline: "Screen not connected", down: "Background service not running",
+  en: {gate: ["Departures", "Arrivals"], src: "Data source", search: "Search airports", common: "Popular", loading: "Loading flights…", offline: "Screen not connected", down: "Background service not running",
        error: "No flights received", ok: (d, a, t) => `${d} departures · ${a} arrivals · updated ${t}`},
-  th: {src: "แหล่งข้อมูล", search: "ค้นหาสนามบิน", common: "ยอดนิยม", loading: "กำลังโหลดเที่ยวบิน…", offline: "ยังไม่ได้เชื่อมต่อหน้าจอ", down: "บริการเบื้องหลังไม่ทำงาน",
+  th: {gate: ["ขาออก", "ขาเข้า"], src: "แหล่งข้อมูล", search: "ค้นหาสนามบิน", common: "ยอดนิยม", loading: "กำลังโหลดเที่ยวบิน…", offline: "ยังไม่ได้เชื่อมต่อหน้าจอ", down: "บริการเบื้องหลังไม่ทำงาน",
        error: "ไม่ได้รับข้อมูลเที่ยวบิน", ok: (d, a, t) => `ขาออก ${d} · ขาเข้า ${a} · อัปเดต ${t}`},
-  zht: {src: "資料來源", search: "搜尋機場", common: "常用", loading: "正在取得航班…", offline: "螢幕未連線", down: "背景程式沒有執行",
+  zht: {gate: ["出發", "抵達"], src: "資料來源", search: "搜尋機場", common: "常用", loading: "正在取得航班…", offline: "螢幕未連線", down: "背景程式沒有執行",
         error: "沒有取到航班", ok: (d, a, t) => `${d} 出發 · ${a} 抵達 · ${t} 更新`},
-  ja: {src: "データソース", search: "空港を検索", common: "人気", loading: "フライト情報を取得中…", offline: "画面が接続されていません", down: "バックグラウンドが動いていません",
+  ja: {gate: ["出発", "到着"], src: "データソース", search: "空港を検索", common: "人気", loading: "フライト情報を取得中…", offline: "画面が接続されていません", down: "バックグラウンドが動いていません",
        error: "フライト情報を取得できません", ok: (d, a, t) => `出発 ${d} · 到着 ${a} · ${t} 更新`},
 };
 let airports = [];        // 每项 [三字码, 城市, 机场名, 国家码, 国家中文, 中文名, 规模, 英文显示名, 泰文显示名, 繁体名, 日文名]
@@ -112,6 +115,7 @@ let cname = {};           // 国家码 -> {zh,en,th,zht}
 let shown = [], sel = -1; // 列表里显示的, 和亮着的那一行(-1 = 没有)
 let current = "";         // 当前机场
 let lang = "zh";
+let gatePend = null;      // 刚点了出发/到达、屏幕还没确认的: {k, until}
 let pending = null;       // 刚点了、后台还没确认的: {code, until}
 let last = null;          // 上一次读到的状态, 换语种时重画用
 
@@ -203,6 +207,7 @@ function setLang(l) {
   $("q").placeholder = TEXT[l].search;
   $("srcl").textContent = TEXT[l].src;
   $("vf").textContent = l === "zh" ? "飞常准" : "VariFlight";
+  $("gate").querySelectorAll("button").forEach((b, i) => b.textContent = TEXT[l].gate[i]);
   drawCountries();
   title();
   draw();
@@ -213,7 +218,12 @@ function setStatus(text, kind) { $("status").textContent = text; $("status").cla
 
 function showState(s) {
   const t = TEXT[lang];
-  if (s.status === "ok") setStatus(t.ok(s.dep, s.arr, s.updated ? hm(s.updated) : ""));
+  if (s.status === "ok") {
+    const parts = t.ok(s.dep, s.arr, s.updated ? hm(s.updated) : "").split(" · ");  // 出发 / 到达 / 更新时间
+    const k = gatePend ? gatePend.k : s.gate;
+    if (k != null) parts.splice(1 - k, 1);  // 登机口屏只放一个方向, 另一边的数不写, 也给右边的开关让地方
+    setStatus(parts.join(" · "));
+  }
   else if (s.status === "loading") setStatus(t.loading, "busy");
   else if (s.status === "offline") setStatus(t.offline, "bad");
   else if (s.status === "down") setStatus(t.down, "bad");
@@ -239,6 +249,7 @@ async function poll() {
   }
   last = s;
   setLang(s.lang);
+  showGate(s.gate);
   showProvider(s.provider);
   showAirport(s.airport);
   showState(s);
@@ -259,6 +270,24 @@ $("lang").addEventListener("click", e => {
   if (last) last.lang = b.dataset.lang;
   fetch("/api/lang", {method: "POST", headers: {"Content-Type": "application/json", "X-Flightboard": "1"},
                       body: JSON.stringify({lang: b.dataset.lang})});
+});
+// 登机口屏放出发还是到达: 只有接着登机口屏才出现; 点了先亮, 屏幕确认之前轮询不把它改回去
+function showGate(k) {
+  if (gatePend && k != null) {
+    if (k !== gatePend.k && Date.now() < gatePend.until) k = gatePend.k;
+    else gatePend = null;
+  }
+  $("gate").hidden = k == null;
+  $("gate").querySelectorAll("button").forEach(b => b.classList.toggle("on", +b.dataset.k === k));
+}
+$("gate").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b || b.classList.contains("on")) return;
+  gatePend = {k: +b.dataset.k, until: Date.now() + 15000};
+  showGate(gatePend.k);
+  if (last) showState(last);
+  fetch("/api/gate", {method: "POST", headers: {"Content-Type": "application/json", "X-Flightboard": "1"},
+                      body: JSON.stringify({gate: +b.dataset.k})});
 });
 function showProvider(p) {
   document.querySelectorAll("#src button").forEach(b => b.classList.toggle("on", b.dataset.p === p));

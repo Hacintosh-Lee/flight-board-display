@@ -29,7 +29,7 @@ import make_fb_gbk as g  # noqa: E402
 
 SRC = os.path.join(HERE, "..", "assets", "ourairports")
 # 国家/地区中文名: 用 CLDR 的标准译名(babel 库), 所有国家都有; 下面只改几个太长或习惯叫法不同的
-NAME_FIX = {"HK": "中国香港", "MO": "中国澳门", "TW": "中国台湾", "AE": "阿联酋", "BA": "波黑",
+NAME_FIX = {"CN": "中国大陆", "HK": "中国香港", "MO": "中国澳门", "TW": "中国台湾", "AE": "阿联酋", "BA": "波黑",
             "CD": "刚果（金）", "CG": "刚果（布）", "CF": "中非", "DO": "多米尼加", "PG": "巴新",
             "TT": "特立尼达和多巴哥", "VC": "圣文森特", "KN": "圣基茨和尼维斯", "AG": "安提瓜和巴布达",
             "ST": "圣多美和普林西比", "GS": "南乔治亚岛", "TC": "特克斯和凯科斯", "MF": "法属圣马丁"}
@@ -44,9 +44,10 @@ GROUP_NAMES = {"中国": {"zh": "中国", "en": "China", "th": "จีน", "ja"
                "大洋洲": {"zh": "大洋洲", "en": "Oceania", "th": "โอเชียเนีย", "ja": "オセアニア"},
                "非洲": {"zh": "非洲", "en": "Africa", "th": "แอฟริกา", "ja": "アフリカ"},
                "其他": {"zh": "其他", "en": "Other", "th": "อื่น ๆ", "ja": "その他"}}
-EN_FIX = {"HK": "Hong Kong", "MO": "Macao", "TW": "Taiwan", "CN": "China"}
-TH_FIX = {"HK": "ฮ่องกง", "MO": "มาเก๊า", "TW": "ไต้หวัน", "CN": "จีน"}  # 标准译名是完整官方称谓, 太长
-JA_FIX = {"HK": "香港", "MO": "マカオ", "TW": "台湾", "CN": "中国"}
+# 港澳台各语言都在前面标"中国", 内地写"中国大陆", 和中文一致
+EN_FIX = {"HK": "China Hong Kong", "MO": "China Macao", "TW": "China Taiwan", "CN": "China Mainland"}
+TH_FIX = {"HK": "จีน ฮ่องกง", "MO": "จีน มาเก๊า", "TW": "จีน ไต้หวัน", "CN": "จีนแผ่นดินใหญ่"}  # 标准译名是完整官方称谓, 太长
+JA_FIX = {"HK": "中国香港", "MO": "中国マカオ", "TW": "中国台湾", "CN": "中国大陸"}
 
 
 HAND = g.hand_names()
@@ -67,7 +68,8 @@ CITY_OVERRIDE = {"TPE": ("Taipei", "ไทเป"), "TSA": ("Taipei", "ไทเ
                  "CEI": ("Chiang Rai", "เชียงราย"), "KBV": ("Krabi", "กระบี่"), "BFV": ("Buri Ram", "บุรีรัมย์"),
                  "HGN": ("Mae Hong Son", "แม่ฮ่องสอน"), "HHQ": ("Hua Hin", "หัวหิน"), "TST": ("Trang", "ตรัง"),
                  "KOP": ("Nakhon Phanom", "นครพนม"), "NST": ("Nakhon Si", "นครศรีธรรมราช"), "PXR": ("Surin", "สุรินทร์"),
-                 "LOE": ("Loei", "เลย"), "NNT": ("Nan", "น่าน")}
+                 "LOE": ("Loei", "เลย"), "NNT": ("Nan", "น่าน"),
+                 "STI": ("Santiago", "ซันติอาโก"), "MVY": ("Marthas", "มาร์ทาส์วินยาร์ด")}
 
 
 def short_city(name):
@@ -340,7 +342,7 @@ def main():
                     zh.get(code, ""), rank[r["type"]]])
     wiki_path = os.path.join(HERE, "..", "assets", "wikidata", "zh_names.json")
     wiki = json.load(open(wiki_path, encoding="utf-8")) if os.path.exists(wiki_path) else {}
-    aligned = align(out, PICK, zh)
+    aligned = align(out, PICK, g.all_names(extra=False))  # 英文、泰文、日文只按原来的手写表对齐
     en = en_names(out, wiki, aligned)
     th = th_names(out, wiki, en, aligned)
     for a in out:

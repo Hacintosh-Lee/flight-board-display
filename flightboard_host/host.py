@@ -155,7 +155,8 @@ SETTINGS = dict({"lang": "zh", "provider": "airlabs"}, **load_json(SETTINGS_FILE
 LANGS = ("zh", "en", "th", "zht", "ja")  # 顺序就是发给屏幕的语种号($C)
 BOARD = {"tft": False, "th": False, "zht": False, "ja": False}  # 连着的屏幕: 是不是 TFT 彩屏 / 能不能显示泰文 / 繁体 / 日文
 # status: offline 屏幕没连 / loading 正在取数 / ok 有数据 / error 取数失败(error 里是原因)
-STATE = {"connected": False, "status": "offline", "error": "", "dep": 0, "arr": 0, "updated": 0}
+STATE = {"connected": False, "status": "offline", "error": "", "dep": 0, "arr": 0, "updated": 0,
+         "gate": None}  # gate: 接的是登机口版时, 0 出发 / 1 到达
 
 
 def _airport_db():
@@ -569,6 +570,7 @@ def commit(ser, kind, timeout=10.0):
                 ok = True
                 end = min(end, time.time() + 1)  # 把 $? 的应答也收掉, 免得混进下一次
             elif ln.startswith(b"$ID"):
+                note_gate(ln.decode(errors="replace"))
                 return ok
         if not ok and time.time() > again:
             ser.write(b"$?\n")
@@ -692,6 +694,14 @@ def board_airport(ident):
     return ""
 
 
+def note_gate(ln):
+    """登机口版固件: 记下屏幕现在放的是出发(0)还是到达(1)。方向存在板子里, 以板子为准; 别的固件没有这一项。
+    认 $ID 行里的 gk= 和切换后回的 $GK,<0|1>"""
+    m = re.search(r",gk=([01])", ln) if ln.startswith("$ID") else re.match(r"\$GK,([01])", ln)
+    if m:
+        STATE["gate"] = int(m.group(1))
+
+
 def wait_events(ser, secs):
     """两次推送之间听着串口: 屏幕上触摸换了机场会发 $AP,<三字码>, 返回它; 否则到点返回 None"""
     end = time.time() + secs
@@ -703,6 +713,8 @@ def wait_events(ser, secs):
             ln = ln.decode(errors="replace").strip()
             if ln.startswith("$AP,"):
                 return ln[4:]
+            if ln.startswith("$GK,"):  # 手机上切了出发/到达
+                note_gate(ln)
     return None
 
 
@@ -764,6 +776,14 @@ class UI(BaseHTTPRequestHandler):
             SETTINGS["lang"] = lang
             save_json(SETTINGS_FILE, SETTINGS)
             CMDQ.put(None)  # 只是叫醒主循环, 马上推一次
+            self._send(200, {"ok": True})
+        elif self.path == "/api/gate":
+            k = body.get("gate")
+            if k not in (0, 1) or isinstance(k, bool):
+                return self._send(400, {"error": "gate: 0 出发 / 1 到达"})
+            if STATE["gate"] is None:
+                return self._send(409, {"error": "no gate sign"})
+            CMDQ.put("!gate%d" % k)
             self._send(200, {"ok": True})
         elif self.path == "/api/provider":
             p = body.get("provider")
@@ -904,6 +924,7 @@ def sync_state(ser, cache, last_fetch):
     STATE.update(connected=ser is not None, dep=n.get("D", 0), arr=n.get("A", 0), updated=last_fetch)
     if ser is None:
         STATE["status"] = "offline"
+        STATE["gate"] = None
     elif STATE["status"] != "loading":
         STATE["status"] = "ok" if n else "error"
 
@@ -912,6 +933,7 @@ def run(once=False):
     cache, last_fetch = ({}, 0) if once else load_cache()
     ser = None
     want = None  # 控制页面选了机场、但还没来得及告诉屏幕的
+    gate = None  # 控制页面点了登机口屏的出发/到达、还没发出去的
     if not once:
         start_ui()
     while True:
@@ -921,6 +943,9 @@ def run(once=False):
             if c == "!refetch":         # 换了数据源
                 cache, last_fetch = {}, 0
                 log("数据源改成 %s" % provider())
+                continue
+            if c and c.startswith("!gate"):
+                gate = int(c[-1])
                 continue
             want = c or want            # None = 只是叫醒(改了设置)
         if want and ser is None and set_airport(want):
@@ -940,6 +965,8 @@ def run(once=False):
                         time.sleep(0.2)
                     continue
                 log("已连接 %s  %s" % (dev, ident))
+                STATE["gate"], gate = None, None
+                note_gate(ident)
                 BOARD["tft"] = ",tft=1" in ident
                 BOARD["th"] = BOARD["tft"] or ",th=1" in ident  # 能不能显示泰文(旧串口屏固件不能)
                 BOARD["zht"] = ",zht=1" in ident  # 能不能显示繁体(v1.7 起的固件)
@@ -956,6 +983,10 @@ def run(once=False):
                     log("换机场: %s %s" % (AIRPORT, city_en(AIRPORT, 30)))
                     cache, last_fetch = load_cache()
                 want = None
+            if gate is not None:
+                ser.write(("$W,%d\n" % gate).encode())
+                log("登机口屏换成%s" % ("到达" if gate else "出发"))
+                gate = None
             # 连上屏幕、确认了机场之后才取数: 屏幕没插着就不白扣额度
             if time.time() - last_fetch >= fetch_every():
                 sync_state(ser, cache, last_fetch)

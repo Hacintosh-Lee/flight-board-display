@@ -26,11 +26,11 @@ def trad(text):
 
 
 def trad_place(name, conv=trad):
-    """地名简体 -> 繁体。译名里的"里托扎采干"是记音的字, 不能按词转成"裡託紮採幹"; "图库""布尔"也不是词"""
+    """地名简体 -> 繁体。译名里的"里托扎采干于"是记音的字, 不能按词转成"裡託紮採幹"; "图库""布尔"也不是词"""
     t = conv(name)
     if len(t) != len(name):
         return t
-    t = "".join(o if o in "里托扎采干" else c for c, o in zip(t, name))
+    t = "".join(o if o in "里托扎采干于" else c for c, o in zip(t, name))
     for zh, zht in (("图库", "圖庫"), ("布尔", "布爾")):
         i = name.find(zh)
         if i >= 0:
@@ -87,6 +87,8 @@ STRINGS = {
     # 登机口指示牌(GATE_SIGN 版)
     "S_G_EST": "预计出发",
     "S_G_SCHED": "计划出发",
+    "S_G_EST_A": "预计到达",
+    "S_G_SCHED_A": "计划到达",
     "S_G_DELAY": "航班延误",
     "S_G_BOARD": "正在登机",
     "S_G_CANCEL": "航班取消",
@@ -170,9 +172,46 @@ OTP 布加勒斯特|BBU 布加勒斯特BBU|TSR 蒂米什瓦拉|BFS 贝尔法斯�
 FSC 菲加里|HAJ 汉诺威|JCL 布杰约维采|MST 马斯特里赫特|NYO 斯德哥尔摩NYO|VST 斯德哥尔摩VST|SCR 塞伦|SUF 拉默齐亚|PDL 蓬塔德尔加达|FUE 富埃特文图拉|TFN 特内里费北|TFS 特内里费南|SCQ 孔波斯特拉|VLC 瓦伦西亚
 ALB 奥尔巴尼|CHS 查尔斯顿|CVG 辛辛那提|DCA 华盛顿里根|DJT 西棕榈滩|IND 印第安纳波利斯|MSP 明尼阿波利斯|OKC 俄克拉何马城|STL 圣路易斯|YHM 哈密尔顿|YYJ 维多利亚
 AGU 阿瓜斯卡连特斯|NLU 墨西哥城NLU|VSA 比亚埃尔莫萨|SAL 圣萨尔瓦多|ILS 圣萨尔瓦多ILS|ZSA 圣萨尔瓦多岛|SAP 圣佩德罗苏拉|SCU 古巴圣地亚哥|AUA 阿鲁巴|GND 格林纳达|PLS 普罗维登西亚莱斯|SKB 巴斯特尔|SXM 圣马丁岛
-ANF 安托法加斯塔|CCP 康塞普西翁|PUQ 蓬塔阿雷纳斯|SCL 圣地亚哥|BRC 巴里洛切|COR 科尔多瓦|CRD 里瓦达维亚|EZE 布宜诺斯艾利斯|JUJ 胡胡伊|RES 雷西斯滕西亚|RGL 里奥加耶戈斯|TUC 图库曼
+ANF 安托法加斯塔|CCP 康塞普西翁|PUQ 蓬塔阿雷纳斯|SCL 圣地亚哥|STI 圣地亚哥STI|BRC 巴里洛切|COR 科尔多瓦|CRD 里瓦达维亚|EZE 布宜诺斯艾利斯|JUJ 胡胡伊|RES 雷西斯滕西亚|RGL 里奥加耶戈斯|TUC 图库曼
 CNF 贝洛奥里藏特|FLN 弗洛里亚诺波利斯|GIG 里约热内卢|SLZ 圣路易斯SLZ|SSA 萨尔瓦多|VIX 维多利亚VIX|BLA 巴塞罗那BLA|PMV 玛格丽塔岛|VLN 巴伦西亚|ENO 恩卡纳西翁|ESM 埃斯梅拉达斯|PBM 帕拉马里博|VVI 圣克鲁斯
 BOY 博博迪乌拉索|BUQ 布拉瓦约|BVC 博阿维斯塔|BVB 博阿维斯塔BVB|DAR 达累斯萨拉姆|ENU 埃努古|HBE 亚历山大|MJI 的黎波里|MQP 姆博贝拉|PNR 黑角|RAK 马拉喀什|SHO 姆巴巴内|VFA 维多利亚瀑布|WDH 温得和克|ZSE 圣皮埃尔
+"""
+
+# 只管中文名的补充表: 改正维基数据里的错名、补上原来空着的。优先级和 AIRPORTS 一样,
+# 但不参与英文/泰文/日文名的对齐和"谁是主机场"的判断(见 make_airports.py), 免得把那边的名字带偏。
+# 重名的自己带上三字码, 最多 8 个字
+ZH_ONLY = """
+AMM 安曼|CWB 库里蒂巴|UYU 乌尤尼|GEA 努美阿GEA|IMT 铁山|HUX 瓦图尔科|MEQ 米拉务|DBM 德卜勒马科斯|MCE 默塞德|BJC 丹佛BJC|SFN 圣菲|WIN 温顿|CAP 海地角|AJF 焦夫|KWJ 光州|USN 蔚山|HHR 霍桑|MVQ 莫吉廖夫|FOD 道奇堡
+NOS 诺西贝|NUM 尼奥姆|MOZ 莫雷阿岛|LKA 拉兰图卡|IWD 艾恩伍德|RMP 兰帕特|HPA 哈派|SAB 萨巴岛|MAS 马努斯岛|BLE 博伦厄|HOB 霍布斯|CMX 汉考克CMX|HYA 海恩尼斯|YYF 彭蒂克顿|LRE 朗里奇|UIH 归仁|KOA 科纳|YHY 海里弗|ZIA 茹科夫斯基|BCD 巴科洛德|FRS 弗洛雷斯FRS|HTY 安塔基亚
+PES 彼得罗扎沃茨克|ARH 阿尔汉格尔斯克|HYD 海得拉巴|IDR 印多尔|ROR 帕劳|MNI 蒙特塞拉特|ANU 安提瓜|CXI 圣诞岛CXI|GCM 大开曼|PMC 蒙特港|EUX 圣尤斯特歇斯|RDM 雷德蒙德|RYK 拉希姆亚尔汗|LCK 哥伦布LCK|KUU 库卢|NEV 尼维斯|RHD 里奥翁多|SQG 新当|PKY 帕朗卡拉亚|ULZ 乌里雅苏台|SMQ 桑皮特
+ABT 巴哈|ORG 帕拉马里博ORG|MOL 莫尔德|SVD 圣文森特|IPC 复活节岛|RUN 留尼汪|SUV 苏瓦|GOJ 下诺夫哥罗德|BSZ 比什凯克|ROB 蒙罗维亚|BDT 格巴多利特|IAR 雅罗斯拉夫尔|HAS 哈伊勒|ELQ 卡西姆|RMU 穆尔西亚|SJT 圣安吉洛|PBC 普埃布拉|CRM 卡塔曼|DIN 奠边府|HVD 科布多|LPB 拉巴斯|LOE 黎府
+LIN 米兰利纳特|GPS 加拉帕戈斯|TMC 坦波拉卡|JKR 贾纳克布尔|NYT 内比都|BDA 百慕大|YYQ 丘吉尔|TDD 特立尼达TDD|RIC 里士满|ILM 威尔明顿|YAZ 托菲诺|YFB 伊卡卢伊特|NOC 诺克
+FYN 富蕴|HQL 塔什库尔干|HUO 霍林郭勒|LSG 乐山|NZL 扎兰屯|ACF 阿拉尔|CNI 长海|HJB 和静|JBK 奇台|RHT 阿拉善右旗
+CXB 科克斯巴扎尔|KTG 吉打邦|GNS 古农西托利|KXB 科拉卡|TNJ 丹戎槟榔|TRT 托拉查|BUI 博孔迪尼|DEX 德凯|ENE 英德|KSR 塞拉亚|KWB 卡里蒙爪哇|LSW 司马威|MOH 莫罗瓦利|RKI 西普拉岛|RTI 罗地岛|TJQ 勿里洞|WGP 瓦英阿普|LNU 马里瑙|AOR 亚罗士打|KBR 哥打巴鲁KBR|MPH 卡蒂克兰|SWL 圣维森特SWL
+AHA 安比卡布尔|AYJ 阿约提亚|DBR 达尔彭加|JSA 杰伊瑟尔梅尔|MZS 莫拉达巴德|PAB 比拉斯布尔|PGH 潘特纳加尔|SDW 辛杜杜尔格|AIP 阿达姆普尔|HDO 加济阿巴德|JGB 贾格达尔普尔|JLG 贾尔冈|JRG 贾尔苏古达|VSV 舍卫城|BIR 比拉德讷格尔|BHV 巴哈瓦尔布尔|HDD 海得拉巴HDD|KDD 胡兹达尔|MFG 穆扎法拉巴德|KCT 科加拉|HDK 库卢杜富希|VAM 马米吉利|KDO 拉穆环礁
+AEU 阿布穆萨岛|KHK 哈尔克岛|JSK 贾斯克|KMC 哈立德国王军事城|SHW 沙鲁拉|URY 古赖亚特|WAE 瓦迪达瓦西尔|BZI 巴勒克埃西尔|DNZ 代尼兹利|KCM 卡赫拉曼马拉什|TDK 塔尔迪库尔干|USJ 乌沙拉尔|IKG 卡拉科尔|OMN 扎明|TVT 塔什干TVT|BKN 巴尔坎纳巴德|DLZ 达兰扎德嘎德
+BVJ 博瓦年科沃|EYK 别洛亚尔斯基|HMA 汉特曼西斯克|HTG 哈坦加|KCY 切列姆尚卡|KPW 克佩尔韦耶姆|KXK 阿穆尔河畔共青城|MQJ 霍努|NOJ 诺亚布里斯克|NOZ 新库兹涅茨克|OGZ 弗拉季高加索|OLZ 奥廖克明斯克|PYJ 乌达奇内|RMZ 托博尔斯克|SCW 瑟克特夫卡尔|SEK 中科雷姆斯克|STW 斯塔夫罗波尔|ULV 乌里扬诺夫斯克|ULY 乌里扬诺夫斯克东|VAQ 瓦纳瓦拉|VEO 北叶尼塞斯基|VUS 大乌斯秋格|VYI 维柳伊斯克
+BQG 博戈罗茨科耶|DLR 达利涅列琴斯克|EKS 沙赫乔尔斯克|GOY 图拉GOY|LDG 列舒孔斯科耶|MJY 莫特吉诺|NZG 下安加尔斯克|SUY 孙塔尔|TKM 塔克西莫|TLY 普拉斯通|UKG 乌斯季库伊加|VHV 上维柳伊斯克
+BMR 巴尔特鲁姆|HEI 海德|HGL 黑尔戈兰|JUI 于斯特|NOD 诺登|NRD 诺德奈|CDT 卡斯特利翁|EAS 圣塞瓦斯蒂安|ODB 科尔多瓦ODB|VIT 维多利亚VIT|VLL 巴利亚多利德|BVE 布里夫|BHD 贝尔法斯特BHD|KOI 柯克沃尔|LSI 萨姆堡|LWK 勒威克|ISC 锡利群岛|LEQ 兰兹角|PPW 帕帕韦斯特雷|SOY 斯特朗赛|IOR 伊尼什莫尔岛|SOB 黑维兹
+AOK 卡尔帕索斯|AXD 亚历山德鲁波利斯|JIK 伊卡里亚岛|JKL 卡利姆诺斯岛|JTY 阿斯蒂帕莱阿岛|KIT 基西拉岛|KSO 卡斯托里亚|KZS 卡斯泰洛里佐岛|SKU 斯基罗斯岛|EGS 埃伊尔斯塔济|VPN 沃普纳菲厄泽|EBA 厄尔巴岛|REG 雷焦卡拉布里亚|HOV 厄什塔沃尔达|KSU 克里斯蒂安松|SKN 斯托克马克内斯|RET 勒斯特岛|SZY 奥尔什丁|TER 特塞拉岛|VRL 雷阿尔城|TGM 特尔古穆列什
+AGH 恩厄尔霍尔姆|AJR 阿尔维斯尧尔|BMA 斯德哥尔摩BMA|HAD 哈尔姆斯塔德|OER 恩舍尔兹维克|SDL 松兹瓦尔|CNP 斯科斯比松|SFJ 康埃卢苏阿克
+MEG 马兰热|SSY 姆班扎刚果|SWX 沙卡韦|KKW 基奎特|KND 金杜|MJM 姆布吉马伊|INO 伊农戈|PFR 伊莱博|SPY 圣佩德罗SPY|BMW 巴吉穆赫塔尔堡|HME 哈西迈萨乌德|TEE 泰贝萨|CCE 开罗CCE|MKU 马科库|GEM 蒙戈梅因|MRE 马赛马拉|NYK 纳纽基|MLW 蒙罗维亚MLW|LTD 古达米斯|DIE 安齐拉纳纳|WMN 马鲁安采特拉|RRG 罗德里格斯岛|VJB 赛赛|MPA 卡蒂马穆利洛|PHG 哈科特港PHG
+GLK 加勒卡约|NBE 恩菲达|TOE 托泽尔|MBI 姆贝亚|MFA 马菲亚岛|MUZ 穆索马|TBO 塔波拉|KXO 基索罗|HDS 胡德斯普雷特|MZQ 姆库泽|PZB 彼得马里茨堡|SIS 锡申
+BHS 巴瑟斯特|FIZ 菲茨罗伊克罗辛|MHU 霍瑟姆山|NTN 诺曼顿|OOM 库马|PTJ 波特兰PTJ|TCA 滕南特克里克|WGE 沃尔格特|BXG 本迪戈|BQB 巴瑟尔顿|JCK 朱利亚克里克|KRB 卡伦巴|PMK 棕榈岛|SGO 圣乔治SGO|MCV 麦克阿瑟河|MMG 芒特马格内特|LHG 莱特宁里奇|LNO 利奥诺拉|BRK 伯克|WUN 威卢纳|PBO 帕拉伯杜|MJK 鲨鱼湾|MYI 默里岛|OKR 约克岛
+HLZ 哈密尔顿HLZ|KAT 凯塔亚|WAG 旺阿努伊|WKA 瓦纳卡|WSZ 韦斯特波特|PCN 皮克顿|KMA 凯里马|KVG 卡维恩|MDU 门迪|KIE 基埃塔|OPU 巴利莫|TBG 塔布比尔|LSA 洛苏亚|KRI 基科里|LMY 默里湖|GZO 吉佐|IRA 基拉基拉|RNL 伦内尔岛|SCZ 圣克鲁斯SCZ|NGI 恩高岛|PTF 马洛洛莱莱岛|VBV 瓦努阿巴拉武
+AIU 阿蒂乌岛|MHX 马尼希基岛|MOI 米蒂亚罗岛|MUK 毛凯岛|KWA 夸贾林|ENT 埃内韦塔克环礁|JEJ 艾林拉帕拉普环礁|LIK 利基普环礁|MIJ 米利环礁|UIT 贾卢伊特环礁|UTK 乌蒂里克环礁|MVT 马塔伊瓦环礁|NHV 努库希瓦岛|RGI 朗伊罗阿环礁|TKP 塔卡波托环礁|TKX 塔卡罗阿环礁|TKV 塔塔科托环礁|UAH 瓦胡卡岛|UAP 瓦普岛|NTT 纽阿托普塔普岛|AWK 威克岛|NUS 诺苏普|SLH 索拉|SSR 彭特科斯特岛|TGH 通戈阿岛|VLS 埃皮岛
+CTC 卡塔马卡|FTE 卡拉法特|LHS 拉斯赫拉斯|LUQ 圣路易斯LUQ|PMQ 佩里托莫雷诺|SDE 圣地亚哥SDE|GGS 格雷戈雷斯省长镇|OES 西圣安东尼奥|SRZ 圣克鲁斯SRZ|ESR 萨尔瓦多ESR|TUA 图尔坎|IBB 比利亚米尔港|MPN 芒特普莱森特|LDX 圣洛朗|KAI 凯厄图尔|OGL 乔治敦OGL|PEM 马尔多纳多港|MOJ 蒙戈
+AFL 上弗洛雷斯塔|CAW 坎普斯|FEN 诺罗尼亚群岛|GVR 瓦拉达里斯州长市|IMP 因佩拉特里斯|IZA 茹伊斯迪福拉|MOC 蒙蒂斯克拉鲁斯|PAV 保罗阿方索|PPB 普鲁登特总统城|RAO 里贝朗普雷图|RIA 圣玛丽亚RIA|ROO 龙多诺波利斯|SJK 圣若泽多斯坎波斯|SJL 圣加布里埃尔|SJP 普雷图河畔圣若泽|VDC 维多利亚VDC|CJZ 卡雅泽拉斯|CLV 卡尔达斯诺瓦斯|GGJ 瓜伊拉|IRZ 圣伊莎贝尔IRZ|JPE 帕拉戈米纳斯|OPP 萨利诺波利斯|SET 塞拉塔利亚达|TGQ 坦加拉达塞拉|TJL 特雷斯拉瓜斯|UNA 乌纳|UVI 乌尼昂达维多利亚|PYT 帕拉卡图
+APO 阿帕尔塔多|BUN 布埃纳文图拉|CUC 库库塔|EJA 巴兰卡韦梅哈|PVA 普罗维登西亚|SJE 圣何塞SJE|SVI 圣维森特SVI|VVC 比亚维森西奥|CAJ 卡奈马|CZE 科罗|SNV 圣埃伦娜德瓦伊伦|SVZ 圣安东尼奥SVZ|VIG 埃尔比希亚|VLV 巴莱拉|ICC 科切岛
+AXP 斯普林波因特|MYG 马亚瓜纳|MZO 曼萨尼约MZO|TND 特立尼达TND|DOM 多米尼克|BRX 巴拉奥纳|POP 普拉塔港|CRU 卡里亚库岛|BBR 巴斯特尔BBR|DSD 拉代西拉德岛|SFC 圣弗朗索瓦|KTP 金斯敦KTP|OCJ 奥乔里奥斯|CYB 开曼布拉克|SFG 圣马丁SFG|XSC 南凯科斯岛|MQS 马斯蒂克岛|VIJ 维尔京戈尔达岛|STX 圣克罗伊岛|RER 雷塔卢莱乌|AAZ 克萨尔特南戈|TGU 特古西加尔巴|PUZ 卡贝萨斯港|RNI 马伊斯群岛|BLB 巴拿马城BLB|PAC 巴拿马城PAC|BOC 博卡斯德尔托罗
+CPE 坎佩切|CSW 卡波圣卢卡斯|DGO 杜兰戈DGO|GYM 瓜伊马斯|IZT 伊斯特佩克|MAM 马塔莫罗斯|PDS 彼德拉斯内格拉斯|PXM 埃斯孔迪多港|SLP 圣路易斯波托西|TGZ 图斯特拉古铁雷斯|ZLO 曼萨尼约|GUB 格雷罗内格罗|PPE 佩尼亚斯科港|FSP 圣皮埃尔FSP|MQC 密克隆
+YAG 弗朗西斯堡|YCG 卡斯尔加|YCM 圣凯瑟琳斯|YDN 多芬|YFC 弗雷德里克顿|YFS 辛普森堡|YGR 马格达伦群岛|YHU 蒙特利尔YHU|YIV 艾兰湖|YLL 劳埃德明斯特|YMX 蒙特利尔YMX|YPA 艾伯特王子城|YPE 皮斯里弗|YPL 皮克尔莱克|YPR 鲁珀特王子港|YPW 鲍威尔里弗|YPZ 伯恩斯湖|YQH 沃森莱克|YQZ 克内尔|YRO 渥太华YRO|YSF 斯托尼拉皮兹|YUX 霍尔比奇|YUY 鲁安诺兰达|YWL 威廉斯莱克|YXC 克兰布鲁克|YYE 纳尔逊堡|YZU 怀特科特
+YGL 拉格朗德|YGV 阿夫尔圣皮埃尔|YBY 邦尼维尔|YVC 拉龙日|YGW 库朱瓦拉皮克|YNA 纳塔什昆|YPN 默尼耶港|YPX 普维尔尼图克|YQD 帕斯|YYL 林莱克|ZMT 马塞特|ZSJ 桑迪莱克|YQN 纳基纳|ZBF 巴瑟斯特ZBF|YAB 北极湾|YAT 阿塔瓦皮斯卡特|YCO 库格卢克图克|YCY 克莱德里弗|YDP 内恩|YEK 阿维亚特|YFA 奥尔巴尼堡|YFO 弗林弗伦|YGH 好望堡|YGT 伊格卢利克|YGZ 格里斯菲奥德|YHI 乌鲁哈克托克|YHO 霍普代尔|YKU 奇萨西比
+YLC 金米鲁特|YMN 马克科维克|YNE 挪威豪斯|YPC 保拉图克|YPH 伊努朱阿克|YOH 牛津豪斯|YRF 卡特赖特|YSK 萨尼基卢阿克|YTE 多塞特角|YTL 大特劳特湖|YVM 基基克塔尤阿克|YXP 庞纳唐|YYH 塔洛约克|YZZ 特雷尔|ZFM 麦克弗森堡|ZWL 沃拉斯顿莱克|YGO 戈兹莱克|YBT 布罗谢|YER 塞文堡|YFH 霍普堡|YMP 麦克尼尔港|YAL 阿勒特贝|YDL 迪斯莱克|YCK 科尔维尔莱克|YHA 霍普辛普森港|YCR 克罗斯莱克|YRG 里戈莱特|YNC 韦明吉|YSO 波斯特维尔|ILF 伊尔福德
+ABY 奥尔巴尼ABY|ACK 楠塔基特|AEX 亚历山德里亚|AGS 奥古斯塔|AUG 奥古斯塔AUG|AKP 阿纳克图沃克帕斯|AVP 威尔克斯巴里|BED 贝德福德|BFF 斯科茨布拉夫|BFL 贝克斯菲尔德|BRW 乌特恰维克|BTI 巴特岛|CAE 哥伦比亚|COU 哥伦比亚COU|CCR 康科德CCR|CDV 科尔多瓦CDV|CKB 克拉克斯堡|CLD 卡尔斯巴德|CNM 卡尔斯巴德CNM|CLL 大学城|CMI 尚佩恩|CRP 科珀斯克里斯蒂|CRW 查尔斯顿CRW|CVN 克洛维斯|DOV 多佛|EWB 新贝德福德|EWN 新伯尔尼|FAY 费耶特维尔FAY|FLG 弗拉格斯塔夫|FTW 沃思堡
+GCN 大峡谷|GGG 朗维尤|GGW 格拉斯哥GGW|GJT 大章克申|GRK 基林|HHH 希尔顿黑德岛|HPN 怀特普莱恩斯|HRO 哈里森|HVN 纽黑文|IAG 尼亚加拉瀑布城|IDA 爱达荷福尔斯|ILG 威尔明顿ILG|JMS 詹姆斯敦|LRU 拉斯克鲁塞斯|LUK 辛辛那提LUK|MGC 密歇根城|MHT 曼彻斯特MHT|MRI 安克雷奇MRI|MSL 马斯尔肖尔斯|MSS 马塞纳|MWA 马里恩|OAJ 杰克逊维尔OAJ|OGD 奥格登|OLF 沃尔夫波因特|OTH 北本德|PDK 亚特兰大PDK|PGD 蓬塔戈尔达|PGV 格林维尔PGV|PQI 普雷斯克艾尔|SBP 圣路易斯奥比斯波
+SCE 斯泰特科利奇|SGU 圣乔治SGU|STG 圣乔治STG|SMX 圣玛丽亚SMX|SNP 圣保罗岛|SPI 斯普林菲尔德|SPS 威奇托福尔斯|STC 圣克劳德|TIW 塔科马|TVF 锡夫里弗福尔斯|TXK 特克萨卡纳|UNK 尤纳拉克利特|UST 圣奥古斯丁|WKK 阿莱克纳吉克|YUM 尤马|SMN 萨蒙|HCR 霍利克罗斯|LUR 利斯本角|PIZ 波因特莱|ATT 亚特毛特卢阿克|HPB 胡珀贝|KAL 卡尔塔格|KEB 楠瓦勒克|KGX 格雷灵|KNW 新斯图亚霍克|KTS 布瑞维格米申|KVC 金科夫|KVL 基瓦利纳|KWK 奎吉林戈克
+LMA 明丘米纳湖|MLL 马歇尔|MVY 玛莎葡萄园|PIP 派勒特波因特|PKA 纳帕斯克阿克|PTA 阿尔斯沃思港|SMK 圣迈克尔|SOV 塞尔多维亚|VAK 切瓦克|WTK 诺阿塔克|WTL 图恩图图里亚克
 """
 
 
@@ -192,10 +231,10 @@ def _short(name):
     return name if ok else ""
 
 
-def hand_names():
-    """手写表: 三字码 -> 中文名。同城多机场的叫法(东京成田/东京羽田、北京/北京大兴)在这里定。"""
+def hand_names(extra=False):
+    """手写表: 三字码 -> 中文名。同城多机场的叫法(东京成田/东京羽田、北京/北京大兴)在这里定。extra: 连 ZH_ONLY 一起"""
     out = {}
-    for item in AIRPORTS.replace("\n", "|").split("|"):
+    for item in (AIRPORTS + (ZH_ONLY if extra else "")).replace("\n", "|").split("|"):
         item = item.strip()
         if item:
             code, name = item.split(None, 1)
@@ -259,10 +298,10 @@ def city_pick():
     return out
 
 
-def all_names():
+def all_names(extra=True):
     """三字码 -> 中文短名。手写表优先; 其余用通过校验的服务城市的中文名, 没有就用机场自己的中文名。
     城市名和别的机场撞了(比如墨尔本旁边的阿瓦隆机场也叫"墨尔本"), 改用机场自己的名字("阿瓦隆")。"""
-    hand = hand_names()
+    hand = hand_names(extra)
     wiki, pick = _wiki(), city_pick()
     by_city = {code: _short((pick.get(code) or {}).get("zh")) for code in wiki if code not in hand}
     by_ap = {code: _short(v.get("ap")) for code, v in wiki.items() if code not in hand}
@@ -328,6 +367,8 @@ TR = {
     # 登机口版
     "S_G_EST": ("Estimated", "คาดว่าออก"),
     "S_G_SCHED": ("Scheduled", "กำหนดออก"),
+    "S_G_EST_A": ("Estimated", "คาดว่าถึง"),
+    "S_G_SCHED_A": ("Scheduled", "กำหนดถึง"),
     "S_G_DELAY": ("Delayed", "ล่าช้า"),
     "S_G_BOARD": ("Boarding", "ขึ้นเครื่อง"),
     "S_G_CANCEL": ("Cancelled", "ยกเลิก"),
@@ -363,7 +404,7 @@ JA = {
     "S_W_TAP": "画面をタップして設定",
     "S_W_TAP_APT": "画面をタップして空港を変更",
     # 登机口版
-    "S_G_EST": "出発見込", "S_G_SCHED": "出発予定", "S_G_DELAY": "遅延", "S_G_BOARD": "搭乗中", "S_G_CANCEL": "欠航",
+    "S_G_EST": "出発見込", "S_G_SCHED": "出発予定", "S_G_EST_A": "到着見込", "S_G_SCHED_A": "到着予定", "S_G_DELAY": "遅延", "S_G_BOARD": "搭乗中", "S_G_CANCEL": "欠航",
     "S_G_NEXT": "次の便", "S_G_WELCOME": "へようこそ",
     "S_G_GATE": "搭乗口", "S_G_OPEN": "次にブラウザで開く",
 }
@@ -481,7 +522,7 @@ def region_table():
 
 
 def main():
-    for item in AIRPORTS.replace("\n", "|").split("|"):
+    for item in (AIRPORTS + ZH_ONLY).replace("\n", "|").split("|"):
         item = item.strip()
         if item:
             iata, name = item.split(None, 1)

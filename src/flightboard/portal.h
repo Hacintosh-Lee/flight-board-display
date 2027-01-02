@@ -64,6 +64,7 @@ body.gate{--bg:#0b0d12;--fg:#fff;--mute:#8a93a3;--line:#262c3a;--card:#141925;--
 .gate .go{color:#111}.gate h1{display:flex;align-items:center;gap:12px}.gate h1:before{content:'\2192';background:#ffc107;color:#111;padding:0 12px 4px}
 </style></head><body><main>
 <h1 id=t></h1><div class=st id=st><span class=dot></span><span id=sx></span></div>
+<div id=gkd hidden><label id=lgk></label><div class=seg id=gk><button data-v=0></button><button data-v=1></button></div></div>
 <label id=lw></label><select id=ssid></select>
 <label id=lp></label><input id=pass type=password autocomplete=off>
 <label id=la></label><input id=apt maxlength=3 autocapitalize=characters autocomplete=off><div class=nm id=nm></div>
@@ -80,6 +81,7 @@ const TX=[
 {t:'フライトボード',w:'WiFi',p:'パスワード',a:'空港コード（3文字）',l:'画面の言語',k:'データソース',go:'保存',ok:'接続済み ',no:'WiFi 未接続',sc:'スキャン中…',bad:'空港が見つかりません',sv:'保存しました。接続中…',done:'接続しました。まもなく画面が更新されます',fail:'接続できません。パスワードを確認してください',kh:'設定済み（空欄なら変更なし）',kn:'%s で無料登録',q:['無料プラン：月1000回、約2時間ごとに更新','無料プラン：月100回、約16時間ごとに更新','MCP Key を入力、約30分ごとに更新']}
 ];
 const GT=['登机口屏','Gate Sign','ป้ายประตูขึ้นเครื่อง','登機口螢幕','搭乗口サイン'];
+const GK=[['显示','出发','到达'],['Show','Departures','Arrivals'],['แสดง','ขาออก','ขาเข้า'],['顯示','出發','抵達'],['表示','出発','到着']];
 const SRC=['airlabs.co','aviationstack.com','cmcp.variflight.com'];
 const $=i=>document.getElementById(i);let S={},L=0,X=TX[0],P=0;
 // 机场时区现在比 UTC 快多少分钟(含夏令时): 板子从 aviationstack 记下时区名, 手机这边算; 没有就用手机自己的
@@ -87,6 +89,7 @@ function tzo(){const d=new Date();d.setSeconds(0,0);if(S.tzn)try{const p=new Int
 return Math.round((Date.UTC(g('year'),g('month')-1,g('day'),g('hour'),g('minute'))-d.getTime())/60000)}catch(e){}return -d.getTimezoneOffset()}
 async function j(u,o){return (await fetch(u,o)).json()}
 function paint(){X=TX[L];$('t').textContent=S.gate?GT[L]:X.t;$('lw').textContent=X.w;$('lp').textContent=X.p;$('la').textContent=X.a;
+if('gk' in S){const g=GK[L],b=document.querySelectorAll('#gk button');$('gkd').hidden=false;$('lgk').textContent=g[0];b.forEach((e,i)=>{e.textContent=g[i+1];e.classList.toggle('on',i==S.gk)})}
 $('ll').textContent=X.l;$('lk').textContent=X.k;$('go').textContent=X.go;
 $('lkn').textContent=['AirLabs API key','aviationstack API key','飞常准 MCP Key'][P];$('vfb').textContent=L==1||L==2||L==4?'VariFlight':L==3?'飛常準':'飞常准';$('key').placeholder=(S.keys||[])[P]?X.kh:X.kn.replace('%s',SRC[P]);$('kq').textContent=X.q[P];
 document.querySelectorAll('#lang button').forEach(b=>b.classList.toggle('on',+b.dataset.v==L));
@@ -98,6 +101,9 @@ async function scan(){const s=$('ssid');s.innerHTML='<option>'+X.sc+'</option>';
 const list=r.nets.slice();if(S.ssid&&!list.includes(S.ssid))list.unshift(S.ssid);
 list.forEach(n=>{const o=document.createElement('option');o.textContent=n;o.selected=n==S.ssid;s.appendChild(o)})}
 document.querySelectorAll('#lang button').forEach(b=>b.onclick=()=>{L=+b.dataset.v;paint()});
+// 出发/到达: 点一下屏幕马上换, 不用按保存; 没送到就退回原来的
+document.querySelectorAll('#gk button').forEach(b=>b.onclick=async()=>{const o=S.gk,v=+b.dataset.v;if(v==o)return;S.gk=v;paint();
+try{const r=await fetch('/api/gate',{method:'POST',headers:{'X-Flightboard':'1'},body:new URLSearchParams({k:v})});if(!r.ok)throw 0}catch(e){S.gk=o;paint()}});
 document.querySelectorAll('#src button').forEach(b=>b.onclick=()=>{P=+b.dataset.v;$('key').value='';paint()});
 $('apt').oninput=()=>{$('apt').value=$('apt').value.toUpperCase();name()};
 $('go').onclick=async()=>{$('go').disabled=true;$('msg').textContent=X.sv;
@@ -130,6 +136,9 @@ static void webState() {
   d["src"] = srcSel;
 #ifdef GATE_SIGN
   d["gate"] = true;  // 设置页换成登机口的标题和黑黄配色
+#ifndef GATE_STATIC
+  d["gk"] = gateKind;  // 现在放的是出发 0 / 到达 1
+#endif
 #endif
   d["keys"][0] = alKey.length() > 0;  // 只说有没有, 不把密钥本身发出去
   d["keys"][1] = avKey.length() > 0;
@@ -232,6 +241,24 @@ static void webSave() {
   web.send(200, "application/json", "{\"ok\":true}");
 }
 
+#ifdef GATE_SIGN
+// 出发 / 到达: 单独一个接口, 点了马上换, 不碰 WiFi 那些设置
+static void webGate() {
+  if (web.header("X-Flightboard") != "1") {
+    web.send(403, "text/plain", "forbidden");
+    return;
+  }
+  String k = web.arg("k");
+  if (k != "0" && k != "1") {
+    web.send(400, "text/plain", "k: 0 / 1");
+    return;
+  }
+  setGateKind(k == "1");
+  Serial.printf("$GK,%d\n", gateKind);  // 插着电脑的话, 控制页的按钮跟着换
+  web.send(200, "application/json", "{\"ok\":true}");
+}
+#endif
+
 static void webOther() {
   if (apOn) {
     // 手机连上热点后会探测外网(captive.apple.com 之类), 一律引到设置页, 手机就会自动弹出来
@@ -256,6 +283,9 @@ static void portalBegin() {
   web.on("/api/scan", HTTP_GET, webScan);
   web.on("/api/name", HTTP_GET, webName);
   web.on("/api/save", HTTP_POST, webSave);
+#ifdef GATE_SIGN
+  web.on("/api/gate", HTTP_POST, webGate);
+#endif
   web.onNotFound(webOther);
   const char *hdrs[] = {"X-Flightboard"};
   web.collectHeaders(hdrs, 1);

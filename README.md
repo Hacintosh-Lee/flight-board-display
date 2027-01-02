@@ -116,6 +116,7 @@ esptool.py --chip esp32c3 write_flash 0x0 flightboard_tft-merged.bin
 .venv/bin/pio run -e flightboard_tft -t upload    # 2.4 寸彩屏版
 .venv/bin/pio run -e flightboard_tft_portrait -t upload    # 彩屏竖着放
 .venv/bin/pio run -e flightboard -t upload        # 串口屏版
+.venv/bin/pio run -e flightboard_gate -t upload   # 登机口指示牌版
 ```
 
 ---
@@ -130,7 +131,7 @@ python3 flightboard_host/host.py               # 前台运行, 自动找到航�
 bash tools/install_autostart.sh                # 或者装成开机自启(LaunchAgent)
 ```
 
-运行后打开 <http://127.0.0.1:8377> 选机场、切换语言。也可以编译一个独立的 Mac App：
+运行后打开 <http://127.0.0.1:8377> 选机场、切换语言；接的是登机口指示牌版时，还能切换显示出发或到达。也可以编译一个独立的 Mac App：
 
 ```bash
 bash tools/build_app.sh                        # 生成 ~/Applications/航班牌.app
@@ -168,6 +169,8 @@ cd FlightBoard-linux          # 把数据源密钥文件(variflight_key.txt 等,
 1. 板子通电后会开一个热点 **FlightBoard-XXXX**（没有密码），屏幕上有提示。这个热点一直开着，配好以后也能随时连上来改设置。
 2. 手机连上这个热点，一般会自动弹出设置页；没弹的话浏览器打开 `192.168.4.1`。
 3. 选 WiFi、输入密码，填机场三字码、屏幕语言；展开「数据源」选一家并填它的密钥，保存。
+
+登机口指示牌版的热点叫 **GateSign-XXXX**，设置页最上面可以切换显示出发或到达，点了马上生效。
 
 之后板子通电就自己联网取数。插着电脑时由电脑负责取数，板子不重复取（省额度）；电脑超过 150 分钟没推来新数据，板子会自己接手。改机场、语言、WiFi、数据源：手机连上 FlightBoard 热点就行，或者在同一 WiFi 下用浏览器打开板子的 IP。设置页不会把已保存的 WiFi 密码和密钥发出去。
 

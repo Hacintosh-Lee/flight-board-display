@@ -58,6 +58,7 @@ threading.Thread(target=api.serve_forever, daemon=True).start()
 master, slave = pty.openpty()
 tty.setraw(slave)
 got = []
+GK = [0]            # 装成登机口版: 现在放的是出发 0 / 到达 1
 
 
 def board():
@@ -71,7 +72,10 @@ def board():
             ln, buf = buf.split(b"\n", 1)
             got.append(ln)
             if ln == b"$?":
-                os.write(master, b"$ID,flightboard,2,wifi=0,ip=0.0.0.0,dep=0,arr=0,key=0,apt=CAN,tft=1,zht=1,ja=1\n")
+                os.write(master, b"$ID,flightboard,2,wifi=0,ip=0.0.0.0,dep=0,arr=0,key=0,apt=CAN,tft=1,zht=1,ja=1,gk=%d\n" % GK[0])
+            elif ln.startswith(b"$W,"):
+                GK[0] = int(ln[3:4])
+                os.write(master, b"$GK,%d\n" % GK[0])
             elif ln.startswith(b"$E,"):
                 os.write(master, b"$OK," + ln[3:4] + b"\n")
 
@@ -117,6 +121,12 @@ s = ui("/api/state")
 assert s["connected"] and s["zh"], s
 ui("/api/airport", b'{"code": "PEK"}')
 wait("页面上换机场, 屏幕跟着换", lambda: b"$A,PEK" in got)
+assert ui("/api/state")["gate"] == 0
+ui("/api/gate", b'{"gate": 1}')
+wait("登机口屏切到到达", lambda: b"$W,1" in got and ui("/api/state")["gate"] == 1)
+GK[0] = 0
+os.write(master, b"$GK,0\n")
+wait("手机上切回出发, 控制页跟着换", lambda: ui("/api/state")["gate"] == 0)
 print("全部通过, 请求顺序", "".join(calls))
 shutil.rmtree(tmp, ignore_errors=True)
 os._exit(0)
